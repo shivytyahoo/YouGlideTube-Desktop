@@ -1,0 +1,16 @@
+YOUGLIDETUBE DESKTOP CHANGE LOG
+VERSION: 1.0.5
+DATE: 2026-12-01
+STATUS: RELEASE
+
+ABOUT
+YouGlideTube Desktop is the desktop version of the YouGlideTube Android app - the same fast, buttery-smooth YouTube client, with the same look, feel and features, rebuilt for the desktop. No ads, no analytics, no telemetry. Sign in with your Google account, or use it without one. This release brings the desktop up to parity with the Android app: clickable hashtags, comment activity notifications, a client-level playback method, a working glass theme, edit-your-own-comments, a what's-new dialog after updates, and a warmer signed-out Home.
+
+FEATURES IN THIS BUILD
+- Hashtags now work everywhere: a #tag in a video description, a comment, a reply or a post opens search for that tag, even when the page sent no tap target for it.
+- Comment activity notifications: when someone replies to or likes one of your comments - on a video, or on a channel's community post - the app notifies you, in the system tray and in the in-app inbox, and tapping it opens the comment itself. Off by default - turn it on in Settings → Notifications → Comment Activity; it needs you signed in, and it arrives on the periodic background check while the app is open, not instantly.
+- Playback method is now a client choice: pick how a video is played - Auto, VisionOS, iOS Producer, Android VR, Kids, SABR or TV - from the player settings menu or Settings → Quality. A pick plays only through that client, with no fallback; the old transport picks (DASH, SABR, HLS, Direct) now mean Auto.
+- Glass theme fixed: the glass theme actually turns the window translucent now, with the frosted Mica surface on Windows. Before, the app painted an opaque background over the transparent window, so selecting glass changed nothing at all.
+- What's new after an update: the app shows what changed once after an update, so a new version's features are not a surprise.
+- Signed-out Home is warmer: it greets you by the time of day and offers a Discover chip that opens Explore.
+- Edit your own comments: your comments now offer Edit in the options menu, with the text pre-filled, for top-level comments and replies alike.

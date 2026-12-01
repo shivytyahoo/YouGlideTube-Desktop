@@ -224,8 +224,23 @@ html.glass-theme body {
   background-color: transparent;
 }
 
-html.glass-theme .app-shell {
+/* The outermost root painted the theme background over the transparent
+   window, which hid the backdrop entirely — the shell rule below never had
+   anything to show through. Pages render straight into the scroll
+   container, so their own full-bleed background gets the same treatment. */
+html.glass-theme .app-root,
+html.glass-theme .app-shell,
+html.glass-theme .page-scroll > * {
   background-color: transparent;
+}
+
+/* Sticky strips float over scrolling content: under glass they frost like
+   every other .glass surface instead of painting opaque. */
+html.glass-theme .title-bar,
+html.glass-theme .sticky.bg-background {
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  background-color: color-mix(in srgb, var(--color-surface) 72%, transparent);
 }
 
 /* Battery saver forces the same solid surfaces as reduced transparency. */

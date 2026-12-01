@@ -5,6 +5,7 @@ pub mod explore;
 pub mod guide;
 pub mod live_chat;
 pub mod mix;
+pub mod notifications_inbox;
 pub mod playability;
 pub mod player;
 pub mod playlist;

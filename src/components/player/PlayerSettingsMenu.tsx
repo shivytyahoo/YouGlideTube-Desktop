@@ -41,7 +41,8 @@ import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { getString } from "../../lib/i18n/index";
 import { LOOK_SPEEDS } from "../../lib/spherical/view";
 import { useLookSpeed } from "../../lib/spherical/useLookSpeed";
-import type { PlaybackMethod, SourceMode } from "../../lib/useVideoStream";
+import type { PlaybackMethod } from "../../lib/useVideoStream";
+import { PLAYBACK_METHOD_VALUES } from "../../lib/useVideoStream";
 import { MOTION_EASE, motionMs } from "../../lib/motion";
 import { PLAYER_MENU_ATTR } from "../../lib/playerMenuDismiss";
 import { VIDEO_FIT_LABELS, VIDEO_FITS } from "../../lib/videoFit";
@@ -109,33 +110,20 @@ export function qualityLabel(selectedQualityId: string, qualities: StreamVariant
   return qualities.find((q) => q.id === selectedQualityId)?.qualityLabel || getString("player_menu_quality_auto");
 }
 
-/** The method a source mode belongs to in the menu. DASH and SABR stay
- * separate rows even though the DASH preference covers both transports. */
-export function sourceModeMethod(mode: SourceMode): PlaybackMethod {
-  switch (mode) {
-    case "dash-native":
-      return "dash";
-    case "sabr-dash":
-      return "sabr";
-    case "hls":
-      return "hls";
-    case "direct":
-      return "direct";
-    default:
-      return "auto";
-  }
-}
-
 export function playbackMethodLabel(method: PlaybackMethod): string {
   switch (method) {
-    case "dash":
-      return getString("settings_playback_method_dash");
+    case "visionos":
+      return getString("settings_playback_method_visionos");
+    case "ios_producer":
+      return getString("settings_playback_method_ios_producer");
+    case "android_vr":
+      return getString("settings_playback_method_android_vr");
+    case "kids":
+      return getString("settings_playback_method_kids");
     case "sabr":
       return getString("settings_playback_method_sabr");
-    case "hls":
-      return getString("settings_playback_method_hls");
-    case "direct":
-      return getString("settings_playback_method_direct");
+    case "tv":
+      return getString("settings_playback_method_tv");
     default:
       return getString("settings_playback_method_auto");
   }
@@ -151,8 +139,6 @@ interface PlayerSettingsMenuProps {
   activeQualityLabel?: string;
   isDashPlayback: boolean;
   onSelectQuality?: (variant: StreamVariant | "auto") => void;
-  /** The modes this video offers, in Auto order; the method pane lists these. */
-  availableSourceModes?: SourceMode[];
   /** The saved playback-method preference. */
   playbackMethod?: PlaybackMethod;
   onSelectSourceMode?: (method: PlaybackMethod) => void;
@@ -182,7 +168,6 @@ export function PlayerSettingsMenu({
   activeQualityLabel,
   isDashPlayback,
   onSelectQuality,
-  availableSourceModes = [],
   playbackMethod = "auto",
   onSelectSourceMode,
   captions,
@@ -275,13 +260,9 @@ export function PlayerSettingsMenu({
   const audioPlayable = (quality: StreamVariant) =>
     isDashPlayback || quality.hasAudio || audioTracks.some((track) => !!track.localUrl);
 
-  /** Auto plus one row per method this video offers, in Auto order. */
-  const methodOptions: PlaybackMethod[] = [
-    "auto",
-    ...availableSourceModes
-      .map(sourceModeMethod)
-      .filter((method, index, all) => method !== "auto" && all.indexOf(method) === index),
-  ];
+  /** Every method: a pick re-resolves the video under that client, so the
+   * pane lists them all rather than only the modes the last resolve offered. */
+  const methodOptions: PlaybackMethod[] = [...PLAYBACK_METHOD_VALUES];
 
   /** One quality row; grouped mode shows the codec as the row's label under its resolution header. */
   const qualityRow = (quality: StreamVariant, label: string, sublabel?: string | null) => {

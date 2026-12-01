@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
@@ -17,7 +18,7 @@ use crate::services::upcoming_reminders;
 pub const NEW_NOTIFICATIONS_EVENT: &str = "notifications://new";
 pub const ACTIVATE_NOTIFICATION_EVENT: &str = "notifications://activate";
 
-const MAX_NATIVE_TOASTS: usize = 8;
+pub(crate) const MAX_NATIVE_TOASTS: usize = 8;
 
 const KEY_SUBSCRIPTIONS: &str = "subscriptions";
 const KEY_CHANNEL_NOTIFICATIONS: &str = "subscription_notifications";
@@ -30,6 +31,14 @@ const KEY_NOTIFY_SHORTS: &str = "notif_shorts_enabled";
 
 const KIND_NEW_VIDEO: &str = "NEW_VIDEO";
 const KIND_NEW_SHORT: &str = "NEW_SHORT";
+/// A reply to the user's comment on a video.
+pub(crate) const KIND_VIDEO_REPLY: &str = "VIDEO_REPLY";
+/// A like on the user's comment on a video.
+pub(crate) const KIND_VIDEO_LIKE: &str = "VIDEO_LIKE";
+/// A reply to the user's comment on a community post.
+pub(crate) const KIND_POST_REPLY: &str = "POST_REPLY";
+/// A like on the user's comment on a community post.
+pub(crate) const KIND_POST_LIKE: &str = "POST_LIKE";
 const MAX_NEW_PER_CHANNEL: usize = 5;
 
 const DEFAULT_INTERVAL_MINUTES: u64 = 360;
@@ -52,6 +61,29 @@ pub(crate) struct PendingNotification {
     pub(crate) thumbnail_url: Option<String>,
     pub(crate) published_text: Option<String>,
     pub(crate) kind: &'static str,
+    /// Stable entry id: the video id for uploads, the notification id for comment interactions.
+    pub(crate) entry_id: Option<String>,
+    /// Who replied or liked, for comment interactions.
+    pub(crate) actor_name: Option<String>,
+    /// The feed's short message, for comment interactions.
+    pub(crate) message: Option<String>,
+    /// The video the interaction is on, for video comment interactions.
+    pub(crate) target_video_id: Option<String>,
+    /// The community post the interaction is on, for post comment interactions.
+    pub(crate) target_post_id: Option<String>,
+    /// The comment the interaction is on, when the feed names it.
+    pub(crate) target_comment_id: Option<String>,
+    /// The post owner's channel, resolved at tap time for post interactions.
+    pub(crate) target_channel_id: Option<String>,
+    /// The actor's avatar, for comment interactions.
+    pub(crate) actor_avatar_url: Option<String>,
+}
+
+/// The entries a check may post as system notifications: the first `limit`,
+/// the rest landing in the inbox only.
+fn toast_entries<'a>(pending: &'a [PendingNotification], limit: usize) -> &'a [PendingNotification] {
+    let count = pending.len().min(limit);
+    &pending[..count]
 }
 
 fn now_millis() -> i64 {
@@ -176,6 +208,14 @@ async fn check_channel(
                 channel_name,
                 thumbnail_url: video.thumbnail_url,
                 published_text: video.published_text,
+                entry_id: None,
+                actor_name: None,
+                message: None,
+                target_video_id: None,
+                target_post_id: None,
+                target_comment_id: None,
+                target_channel_id: None,
+                actor_avatar_url: None,
             }
         })
         .collect())
@@ -201,11 +241,17 @@ async fn post_native_toast(
     app: &AppHandle,
     client: &reqwest::Client,
     pending: &[PendingNotification],
+    max_native: usize,
 ) {
     use crate::services::win_notify::{self, ToastCard};
 
-    for entry in pending.iter().take(MAX_NATIVE_TOASTS) {
-        let thumbnail = download_thumbnail(client, &entry.video_id).await;
+    for entry in toast_entries(pending, max_native) {
+        // A post interaction has no video, so there is no thumbnail to fetch.
+        let thumbnail = if entry.video_id.is_empty() {
+            None
+        } else {
+            download_thumbnail(client, &entry.video_id).await
+        };
         win_notify::show(
             app,
             &ToastCard {
@@ -213,6 +259,7 @@ async fn post_native_toast(
                 title: &entry.channel_name,
                 body: &entry.title,
                 thumbnail: thumbnail.as_deref(),
+                activation: activation_payload(entry),
             },
         );
     }
@@ -223,8 +270,9 @@ async fn post_native_toast(
     app: &AppHandle,
     _client: &reqwest::Client,
     pending: &[PendingNotification],
+    max_native: usize,
 ) {
-    for entry in pending.iter().take(MAX_NATIVE_TOASTS) {
+    for entry in toast_entries(pending, max_native) {
         if let Err(error) = app
             .notification()
             .builder()
@@ -235,6 +283,28 @@ async fn post_native_toast(
             tracing::warn!(%error, "Failed to post native subscription notification");
         }
     }
+}
+
+/// The toast tap's payload: a JSON object naming the notification's target,
+/// so the frontend can open the video — or the post's comments — the tap is
+/// about. Empty fields are left out; the frontend falls back to the video id
+/// when a toast carries no entry id.
+fn activation_payload(entry: &PendingNotification) -> String {
+    let mut payload = serde_json::Map::new();
+    if !entry.video_id.is_empty() {
+        payload.insert("videoId".to_string(), json!(entry.video_id));
+    }
+    if let Some(post_id) = &entry.target_post_id {
+        payload.insert("postId".to_string(), json!(post_id));
+    }
+    if let Some(comment_id) = &entry.target_comment_id {
+        payload.insert("commentId".to_string(), json!(comment_id));
+    }
+    if let Some(entry_id) = &entry.entry_id {
+        payload.insert("entryId".to_string(), json!(entry_id));
+    }
+    payload.insert("kind".to_string(), json!(entry.kind));
+    serde_json::Value::Object(payload).to_string()
 }
 
 pub async fn poll_subscriptions(app: &AppHandle, pool: &sqlx::SqlitePool) -> AppResult<usize> {
@@ -283,14 +353,17 @@ pub async fn poll_subscriptions(app: &AppHandle, pool: &sqlx::SqlitePool) -> App
         return Ok(0);
     }
 
-    deliver(app, pool, &pending).await
+    deliver(app, pool, &pending, Some(MAX_NATIVE_TOASTS)).await
 }
 
 /// Keeps these in the inbox, tells the page and shows them as system notifications.
+/// `native_toasts` caps how many post as system notifications — `None` keeps
+/// them inbox-only, for a manual refresh that must not buzz.
 pub(crate) async fn deliver(
     app: &AppHandle,
     pool: &sqlx::SqlitePool,
     pending: &[PendingNotification],
+    native_toasts: Option<usize>,
 ) -> AppResult<usize> {
     if pending.is_empty() {
         return Ok(0);
@@ -309,6 +382,14 @@ pub(crate) async fn deliver(
             published_text: entry.published_text.clone(),
             kind: entry.kind,
             created_at,
+            entry_id: entry.entry_id.clone(),
+            actor_name: entry.actor_name.clone(),
+            message: entry.message.clone(),
+            target_video_id: entry.target_video_id.clone(),
+            target_post_id: entry.target_post_id.clone(),
+            target_comment_id: entry.target_comment_id.clone(),
+            target_channel_id: entry.target_channel_id.clone(),
+            actor_avatar_url: entry.actor_avatar_url.clone(),
         };
         match db::notifications::insert_notification(pool, &record).await {
             Ok(id) => created.push(db::notifications::NotificationRecord {
@@ -322,6 +403,14 @@ pub(crate) async fn deliver(
                 kind: record.kind.to_string(),
                 is_read: false,
                 created_at,
+                entry_id: record.entry_id,
+                actor_name: record.actor_name,
+                message: record.message,
+                target_video_id: record.target_video_id,
+                target_post_id: record.target_post_id,
+                target_comment_id: record.target_comment_id,
+                target_channel_id: record.target_channel_id,
+                actor_avatar_url: record.actor_avatar_url,
             }),
             Err(error) => tracing::warn!(%error, "Failed to store notification"),
         }
@@ -334,13 +423,17 @@ pub(crate) async fn deliver(
     if let Err(error) = app.emit(NEW_NOTIFICATIONS_EVENT, &created) {
         tracing::warn!(%error, "Failed to emit new-notifications event");
     }
-    post_native_toast(app, client, pending).await;
+    if let Some(limit) = native_toasts {
+        post_native_toast(app, client, pending, limit).await;
+    }
 
     Ok(created.len())
 }
 
 /// Spawns the resident poll loop. Reads the interval from settings each cycle so
-/// changes take effect on the next pass without a restart.
+/// changes take effect on the next pass without a restart. The comment
+/// interaction check runs on the same interval, right after the subscription
+/// poll.
 pub fn spawn_poll_loop(app: AppHandle, pool: sqlx::SqlitePool) {
     upcoming_reminders::spawn_loop(app.clone(), pool.clone());
     tauri::async_runtime::spawn(async move {
@@ -352,6 +445,17 @@ pub fn spawn_poll_loop(app: AppHandle, pool: sqlx::SqlitePool) {
                 }
                 Ok(_) => {}
                 Err(error) => tracing::error!(%error, "Subscription poll pass failed"),
+            }
+            match crate::services::comment_interaction_service::check_comment_interactions(
+                &app, &pool,
+            )
+            .await
+            {
+                Ok(count) if count > 0 => {
+                    tracing::info!("Comment interaction poll created {count} notification(s)");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::error!(%error, "Comment interaction poll pass failed"),
             }
             let minutes = interval_minutes(&pool).await;
             tokio::time::sleep(Duration::from_secs(minutes.saturating_mul(60))).await;
@@ -408,5 +512,57 @@ mod tests {
         assert!(!should_announce(&short, &reels, false));
         assert!(!should_announce(&tab_says, &reels, false));
         assert!(should_announce(&plain, &reels, false));
+    }
+
+    fn pending(video_id: &str) -> PendingNotification {
+        PendingNotification {
+            video_id: video_id.to_string(),
+            title: video_id.to_string(),
+            channel_id: None,
+            channel_name: "Channel".to_string(),
+            thumbnail_url: None,
+            published_text: None,
+            kind: KIND_NEW_VIDEO,
+            entry_id: None,
+            actor_name: None,
+            message: None,
+            target_video_id: None,
+            target_post_id: None,
+            target_comment_id: None,
+            target_channel_id: None,
+            actor_avatar_url: None,
+        }
+    }
+
+    #[test]
+    fn only_the_first_entries_may_post_a_native_toast() {
+        let entries: Vec<PendingNotification> =
+            (0..9).map(|i| pending(&format!("v{i}"))).collect();
+        assert_eq!(toast_entries(&entries, 5).len(), 5);
+        assert_eq!(toast_entries(&entries, 5)[4].video_id, "v4");
+        assert_eq!(toast_entries(&entries, 20).len(), 9);
+        assert!(toast_entries(&entries, 0).is_empty());
+    }
+
+    #[test]
+    fn the_activation_payload_names_the_tap_target() {
+        let mut comment = pending("");
+        comment.kind = KIND_POST_REPLY;
+        comment.target_post_id = Some("Ugkx1".to_string());
+        comment.target_comment_id = Some("Ugz1".to_string());
+        comment.entry_id = Some("srv-9".to_string());
+        let payload: serde_json::Value =
+            serde_json::from_str(&activation_payload(&comment)).unwrap();
+        assert_eq!(payload["postId"], "Ugkx1");
+        assert_eq!(payload["commentId"], "Ugz1");
+        assert_eq!(payload["entryId"], "srv-9");
+        assert_eq!(payload["kind"], "POST_REPLY");
+        assert!(payload.get("videoId").is_none());
+
+        let upload = pending("abc");
+        let payload: serde_json::Value =
+            serde_json::from_str(&activation_payload(&upload)).unwrap();
+        assert_eq!(payload["videoId"], "abc");
+        assert_eq!(payload["kind"], "NEW_VIDEO");
     }
 }

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Heart, Loader2, MoreVertical, Pin, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { Heart, Loader2, MoreVertical, Pencil, Pin, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import { ChannelLabel } from "../video/CardMeta";
 import { LinkedText } from "./LinkedText";
 import { Button } from "../ui/Button";
@@ -112,9 +112,69 @@ function ReplyComposer({
   );
 }
 
+/** The inline edit box over an own comment, pre-filled with the dialog's
+ * text when the server sent one: success closes the box, failure keeps the
+ * text and shows why it stayed. */
+function EditComposer({
+  initialText,
+  onSubmit,
+  onClose,
+}: {
+  initialText: string;
+  onSubmit: (text: string) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(initialText);
+  const [posting, setPosting] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div className="mt-3 space-y-2">
+      <textarea
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setFailed(false);
+        }}
+        rows={2}
+        className="w-full resize-none rounded-lg border border-chrome-neutral-800 bg-surface-container-low p-3 text-sm text-chrome-neutral-100 outline-none transition-colors duration-200 ease-out placeholder:text-chrome-neutral-600 focus:border-chrome-neutral-700"
+      />
+      {failed ? (
+        <p className="text-sm text-chrome-red-400">{getString("comment_edit_failed")}</p>
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-full px-3 py-1.5 text-sm font-medium text-chrome-neutral-300 transition-colors duration-200 ease-out hover:bg-surface-container-high hover:text-chrome-neutral-100"
+        >
+          {getString("cancel")}
+        </button>
+        <Button
+          onClick={async () => {
+            if (!draft.trim() || posting) return;
+            setPosting(true);
+            const ok = await onSubmit(draft);
+            setPosting(false);
+            if (!ok) {
+              setFailed(true);
+              return;
+            }
+            onClose();
+          }}
+          disabled={!draft.trim() || posting}
+        >
+          {posting ? <Loader2 className="animate-spin" size={14} /> : null}
+          {getString("save")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** One comment or reply: author line with its badges, text, likes and the creator's heart.
  * A comment that carries a reply token offers a Reply box; the viewer's own comment
- * offers Delete behind its options menu, after a confirm dialog. A comment that
+ * offers Edit and Delete behind its options menu, Delete after a confirm dialog. A comment that
  * carries vote tokens offers Like and Dislike buttons, as Android's toolbar does;
  * without them the like count stays a static label, as before. */
 export function CommentItem({
@@ -122,6 +182,7 @@ export function CommentItem({
   reply = false,
   onPostReply,
   onDelete,
+  onEdit,
   onToggleLike,
   onToggleDislike,
   deleteError,
@@ -130,6 +191,7 @@ export function CommentItem({
   reply?: boolean;
   onPostReply?: (comment: Comment, text: string) => Promise<boolean>;
   onDelete?: (comment: Comment) => Promise<boolean>;
+  onEdit?: (comment: Comment, text: string) => Promise<boolean>;
   onToggleLike?: (comment: Comment) => void;
   onToggleDislike?: (comment: Comment) => void;
   /** The real reason this comment's last delete failed, when it failed. */
@@ -148,10 +210,12 @@ export function CommentItem({
   const [showComposer, setShowComposer] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const canReply = Boolean(comment.replyParams && onPostReply);
   const canDelete = Boolean(comment.isOwn && comment.deleteAction && onDelete);
+  const canEdit = Boolean(comment.isOwn && comment.editParams && onEdit);
   const canVote = Boolean(onToggleLike && (comment.likeAction || comment.unlikeAction));
   const canDislike = Boolean(onToggleDislike && (comment.dislikeAction || comment.undislikeAction));
 
@@ -199,11 +263,19 @@ export function CommentItem({
             {comment.publishedText}
           </span>
         </div>
-        <CommentText
-          comment={comment}
-          className={`mt-1 select-text text-chrome-neutral-200 ${reply ? "font-normal" : "text-sm"}`}
-        />
-        {(likes || canVote || canDislike || comment.isHearted || canReply || canDelete) && (
+        {editing && canEdit ? (
+          <EditComposer
+            initialText={comment.editText ?? comment.text}
+            onSubmit={(text) => onEdit!(comment, text)}
+            onClose={() => setEditing(false)}
+          />
+        ) : (
+          <CommentText
+            comment={comment}
+            className={`mt-1 select-text text-chrome-neutral-200 ${reply ? "font-normal" : "text-sm"}`}
+          />
+        )}
+        {(likes || canVote || canDislike || comment.isHearted || canReply || canDelete || canEdit) && (
           <div className={`mt-2 flex items-center gap-3 text-chrome-neutral-400 ${reply ? "text-[10px]" : "text-xs"}`}>
             {canVote ? (
               <button
@@ -254,7 +326,7 @@ export function CommentItem({
                 {getString("comment_reply")}
               </button>
             )}
-            {canDelete && (
+            {(canDelete || canEdit) && (
               <button
                 ref={menuButtonRef}
                 type="button"
@@ -288,13 +360,30 @@ export function CommentItem({
           anchor={menuAnchor}
           onClose={() => setMenuAnchor(null)}
           actions={[
-            {
-              id: "delete",
-              label: getString("delete"),
-              icon: <Trash2 size={16} />,
-              danger: true,
-              onSelect: () => void askDelete(),
-            },
+            ...(canEdit
+              ? [
+                  {
+                    id: "edit",
+                    label: getString("comment_edit"),
+                    icon: <Pencil size={16} />,
+                    onSelect: () => {
+                      setMenuAnchor(null);
+                      setEditing(true);
+                    },
+                  },
+                ]
+              : []),
+            ...(canDelete
+              ? [
+                  {
+                    id: "delete",
+                    label: getString("delete"),
+                    icon: <Trash2 size={16} />,
+                    danger: true,
+                    onSelect: () => void askDelete(),
+                  },
+                ]
+              : []),
           ]}
         />
       )}

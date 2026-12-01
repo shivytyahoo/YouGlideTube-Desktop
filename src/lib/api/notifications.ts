@@ -14,11 +14,36 @@ export interface NotificationRecord {
   isRead: boolean;
   /** Unix epoch milliseconds. */
   createdAt: number;
+  /** Stable entry id: the video id for uploads, the notification id for comment interactions. */
+  entryId?: string | null;
+  /** Who replied or liked, for comment interactions. */
+  actorName?: string | null;
+  /** The feed's short message, for comment interactions. */
+  message?: string | null;
+  /** The video the interaction is on, for video comment interactions. */
+  targetVideoId?: string | null;
+  /** The community post the interaction is on, for post comment interactions. */
+  targetPostId?: string | null;
+  /** The comment the interaction is on, when the feed names it. */
+  targetCommentId?: string | null;
+  /** The post owner's channel, resolved at tap time for post interactions. */
+  targetChannelId?: string | null;
+  /** The actor's avatar, for comment interactions. */
+  actorAvatarUrl?: string | null;
+}
+
+/** What a native toast tap carries: the notification's target, as a JSON object. */
+export interface NotificationActivation {
+  videoId?: string;
+  postId?: string;
+  commentId?: string;
+  entryId?: string;
+  kind?: string;
 }
 
 /** Event name emitted by the Rust poll worker when new notifications land. */
 const NEW_NOTIFICATIONS_EVENT = "notifications://new";
-/** Emitted with a video id when the user clicks a native system toast. */
+/** Emitted with a JSON activation object when the user clicks a native system toast. */
 const ACTIVATE_NOTIFICATION_EVENT = "notifications://activate";
 
 export async function getNotifications(limit = 200): Promise<NotificationRecord[]> {
@@ -84,6 +109,12 @@ export async function checkSubscriptionsNow(): Promise<number> {
   return invokeBackend<number>("check_subscriptions_now");
 }
 
+/** Manually triggers a comment-interaction check; inbox-only, never a native toast. */
+export async function checkCommentInteractionsNow(): Promise<number> {
+  if (!(await isTauriEnv())) return 0;
+  return invokeBackend<number>("check_comment_interactions_now");
+}
+
 
 export async function onNewNotifications(
   callback: (notifications: NotificationRecord[]) => void,
@@ -94,12 +125,24 @@ export async function onNewNotifications(
   });
 }
 
-/** Fires when the user clicks a native system toast; payload is the video id. */
+/** Fires when the user clicks a native system toast; the payload names the tap target. */
 export async function onNotificationActivated(
-  callback: (videoId: string) => void,
+  callback: (activation: NotificationActivation) => void,
 ): Promise<UnlistenFn> {
   if (!(await isTauriEnv())) return () => {};
   return listen<string>(ACTIVATE_NOTIFICATION_EVENT, (event) => {
-    if (event.payload) callback(event.payload);
+    const payload = event.payload ?? "";
+    if (!payload) return;
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      // A toast from before the JSON payload still carries a plain video id.
+    }
+    if (parsed && typeof parsed === "object") {
+      callback(parsed as NotificationActivation);
+    } else {
+      callback({ videoId: payload });
+    }
   });
 }

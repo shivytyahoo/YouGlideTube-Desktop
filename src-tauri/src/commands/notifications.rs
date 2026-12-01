@@ -3,6 +3,7 @@ use tauri::{AppHandle, State};
 use crate::db;
 use crate::db::notifications::NotificationRecord;
 use crate::errors::ErrorResponse;
+use crate::services::comment_interaction_service;
 use crate::services::notification_service;
 use crate::services::upcoming_reminders::{self, UpcomingReminder};
 
@@ -101,6 +102,18 @@ pub async fn check_subscriptions_now(
     pool: State<'_, sqlx::SqlitePool>,
 ) -> Result<usize, ErrorResponse> {
     notification_service::poll_subscriptions(&app, &pool)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+/// Manually triggers a comment-interaction check; inbox-only, never a native
+/// toast, as the poll loop's own pass would post.
+#[tauri::command]
+pub async fn check_comment_interactions_now(
+    app: AppHandle,
+    pool: State<'_, sqlx::SqlitePool>,
+) -> Result<usize, ErrorResponse> {
+    comment_interaction_service::check_comment_interactions_inbox_only(&app, &pool)
         .await
         .map_err(ErrorResponse::from)
 }

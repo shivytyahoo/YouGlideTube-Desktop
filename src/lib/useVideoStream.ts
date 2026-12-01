@@ -20,7 +20,6 @@ import { recoveryPosition } from "./playerProgress";
 import { recordAutoReResolve, shouldAutoReResolve, type ReResolveHistory } from "./videoRecoveryPolicy";
 import { isFinishedPosition, resumeStartSeconds } from "./resumePolicy";
 import { useAppSettingsStore, setSettingValue } from "../store/useAppSettingsStore";
-import { logToBackend } from "./diagnostics";
 import type {
   AudioTrack,
   CaptionTrack,
@@ -140,66 +139,62 @@ const browserSupportsDash = (info: StreamInfo) =>
   info.variants.some((variant) => !!variant.mimeType && MediaSource.isTypeSupported(variant.mimeType)) &&
   info.audioTracks.some((track) => !!track.mimeType && MediaSource.isTypeSupported(track.mimeType));
 
-const computeAvailableSourceModes = (info: StreamInfo): SourceMode[] => {
+const computeAvailableSourceModes = (info: StreamInfo, preferDirect = false): SourceMode[] => {
   const modes: SourceMode[] = [];
   const isLive = !!info.isLive;
 
   if (isLive && info.hlsManifestUrl) modes.push("hls");
-  if (info.dashManifestUrl && browserSupportsDash(info)) modes.push("dash-native");
-  if (!isLive) {
-    const canUseAdaptive = (info.audioTracks || []).some((track) => !!track.localUrl);
-    const hasDirect =
-      (info.variants || []).some((v) => v.isPlayable && (v.hasAudio || canUseAdaptive)) || !!info.localUrl;
-    if (hasDirect) modes.push("direct");
-    if (info.sabr?.available && info.sabr?.manifestUrl) modes.push("sabr-dash");
-  }
+  const canUseAdaptive = (info.audioTracks || []).some((track) => !!track.localUrl);
+  const hasDirect =
+    !isLive &&
+    ((info.variants || []).some((v) => v.isPlayable && (v.hasAudio || canUseAdaptive)) || !!info.localUrl);
+  const hasDashNative = !!info.dashManifestUrl && browserSupportsDash(info);
+  // A fast direct win plays its progressive URLs straight, instead of
+  // routing them through dash.js and the (possibly synthetic) manifest —
+  // but only when direct covers the preferred quality; a direct answer
+  // capped below it still goes through DASH first.
+  if (preferDirect && hasDirect) modes.push("direct");
+  if (hasDashNative) modes.push("dash-native");
+  if (hasDirect && !modes.includes("direct")) modes.push("direct");
+  if (!isLive && info.sabr?.available && info.sabr?.manifestUrl) modes.push("sabr-dash");
   if (info.hlsManifestUrl && !modes.includes("hls")) modes.push("hls");
   if (isLive && info.dashManifestUrl && !modes.includes("dash-native")) modes.push("dash-native");
   return modes;
 };
 
-/** Which stream supplies the video. A preference over the computed source list,
- * never a hard requirement: a picked method that a video doesn't offer falls
- * back to the Auto order instead of stranding the video. */
-export type PlaybackMethod = "auto" | "dash" | "sabr" | "hls" | "direct";
+/** The clients that answer with plain direct URLs: their win plays
+ * straight, not through a manifest. The web clients (MWEB, WEB) answer
+ * with a SABR session instead, so they keep the manifest first. */
+const DIRECT_CLIENT_NAMES = new Set(["VISIONOS", "IOS_PRODUCER", "ANDROID_VR", "ANDROID_KIDS", "ANDROID", "TVHTML5"]);
 
-export const PLAYBACK_METHOD_VALUES: readonly PlaybackMethod[] = ["auto", "dash", "sabr", "hls", "direct"];
+/** Whether the winning client's direct variants cover the preferred
+ * quality: then Auto plays the progressive URLs directly instead of
+ * routing them through dash.js. */
+export const directCoversPreferredQuality = (info: StreamInfo, preferredQuality: string): boolean => {
+  if (!info.resolvedClient || !DIRECT_CLIENT_NAMES.has(info.resolvedClient)) return false;
+  if (preferredQuality === "Auto") return true;
+  const target = Number.parseInt(preferredQuality, 10);
+  if (!Number.isFinite(target)) return true;
+  const top = Math.max(0, ...(info.variants || []).map((variant) => variant.height || 0));
+  return top >= target;
+};
+
+/** Which client resolves the video. A preference over the backend, never a
+ * hard requirement on the transport: a forced client that cannot play the
+ * video reports its refusal, and Auto walks the whole ladder. */
+export type PlaybackMethod = "auto" | "visionos" | "ios_producer" | "android_vr" | "kids" | "sabr" | "tv";
+
+export const PLAYBACK_METHOD_VALUES: readonly PlaybackMethod[] = ["auto", "visionos", "ios_producer", "android_vr", "kids", "sabr", "tv"];
 
 export const normalizePlaybackMethod = (value: string | undefined | null): PlaybackMethod =>
   (PLAYBACK_METHOD_VALUES as readonly string[]).includes(value ?? "")
     ? (value as PlaybackMethod)
     : "auto";
 
-/** The source modes a method prefers, in order. DASH covers both DASH
- * transports: the native manifest first, SABR's manifest second. */
-const playbackMethodModes = (method: PlaybackMethod): SourceMode[] => {
-  switch (method) {
-    case "dash":
-      return ["dash-native", "sabr-dash"];
-    case "sabr":
-      return ["sabr-dash"];
-    case "hls":
-      return ["hls"];
-    case "direct":
-      return ["direct"];
-    default:
-      return [];
-  }
-};
-
-/** Move the method's modes to the front of the available list, keeping the
- * rest in Auto order as fallback. Auto, and a method with nothing to move,
- * return the list unchanged. */
-export const orderSourceModesByMethod = (available: SourceMode[], method: PlaybackMethod): SourceMode[] => {
-  const preferred = playbackMethodModes(method).filter((mode) => available.includes(mode));
-  if (preferred.length === 0) return [...available];
-  return [...preferred, ...available.filter((mode) => !preferred.includes(mode))];
-};
-
-/** The method's modes for one video, or null when the video offers none of them. */
-export const availableMethodModes = (available: SourceMode[], method: PlaybackMethod): SourceMode[] | null => {
-  const modes = playbackMethodModes(method).filter((mode) => available.includes(mode));
-  return modes.length > 0 ? modes : null;
+/** The Auto order, unchanged: the method is enforced when the video is
+ * resolved, not by reordering transports afterwards. */
+export const orderSourceModesByMethod = (available: SourceMode[], _method: PlaybackMethod): SourceMode[] => {
+  return [...available];
 };
 
 const pickDirectVariantUrl = (info: StreamInfo, qualityId: string, preferredCodec: string): string | null => {
@@ -256,8 +251,8 @@ export interface VideoStream {
   /** Reports a published playback position, which recoveries resume from. */
   notePlaybackTime: (time: number) => void;
   onSelectQuality: (variant: StreamVariant | "auto") => void;
-  /** Persists the method and reloads the current video at its position on it
-   * (or its fallback when the video doesn't offer it). */
+  /** Persists the method and re-resolves the current video under it at its
+   * position. */
   onSelectSourceMode: (method: PlaybackMethod) => void;
   onRetrySource: (reason: string) => void;
   onHardRetry: () => void;
@@ -352,20 +347,11 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     }
   }, []);
 
-  /** The Auto order with the saved method preferred; warns (throttled) when
-   * the method has nothing to prefer for this video. */
+  /** The Auto order for a resolved video, with a fast direct win first when
+   * its progressive URLs cover the preferred quality. */
   const orderModesForVideo = useCallback((info: StreamInfo): SourceMode[] => {
-    const available = computeAvailableSourceModes(info);
-    const method = currentPlaybackMethod();
-    if (method !== "auto" && !availableMethodModes(available, method)) {
-      void logToBackend("warn", "playback method unavailable for this video, using auto order", {
-        method,
-        videoId: info.streamId,
-        available,
-      });
-    }
-    return orderSourceModesByMethod(available, method);
-  }, []);
+    return computeAvailableSourceModes(info, directCoversPreferredQuality(info, preferredQuality));
+  }, [preferredQuality]);
 
   const publishCaptions = useCallback(
     (tracks: CaptionTrack[]) => {
@@ -457,7 +443,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
           // resolve leaves "Resolving stream" spinning forever. A timeout
           // rejects into the catch below, which classifies and surfaces it —
           // and Retry runs the hard retry on a fresh client ladder.
-          streamRequest = resolveStreamInfo(currentVideo.id, { timeoutMs: HARD_RETRY_TIMEOUT_MS });
+          streamRequest = resolveStreamInfo(currentVideo.id, { timeoutMs: HARD_RETRY_TIMEOUT_MS, method: currentPlaybackMethod() });
           streamRequest.catch(() => {});
           await useDownloadsLibraryStore.getState().ensureLoaded();
           if (!isCurrentLoad()) return;
@@ -499,7 +485,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         }
 
         const info = await (streamRequest ??
-          resolveStreamInfo(currentVideo.id, { timeoutMs: HARD_RETRY_TIMEOUT_MS }));
+          resolveStreamInfo(currentVideo.id, { timeoutMs: HARD_RETRY_TIMEOUT_MS, method: currentPlaybackMethod() }));
         if (!isCurrentLoad()) return;
         streamInfoRef.current = info;
         attemptedModesRef.current = new Set();
@@ -527,7 +513,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         handResumeToSource(handoff.resumeTime);
 
         const availableModes = orderModesForVideo(info);
-        setAvailableSourceModes(computeAvailableSourceModes(info));
+        setAvailableSourceModes(availableModes);
         const initialMode: SourceMode = availableModes[0] || "unavailable";
         attemptedModesRef.current.add(initialMode);
         setSourceMode(initialMode);
@@ -734,7 +720,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     // A hard retry exists because the resolved URLs stopped working, so it has
     // to walk a fresh client ladder rather than be handed the same answer again.
     invalidateStreamInfo(currentVideo.id);
-    void resolveStreamInfo(currentVideo.id, { refresh: true, timeoutMs: HARD_RETRY_TIMEOUT_MS })
+    void resolveStreamInfo(currentVideo.id, { refresh: true, timeoutMs: HARD_RETRY_TIMEOUT_MS, method: currentPlaybackMethod() })
       .then((info) => {
         if (!isCurrentLoad()) return;
         streamInfoRef.current = info;
@@ -759,8 +745,9 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         setStreamErrorKind(null);
         handResumeToSource(resumeAt);
 
-        const mode = orderModesForVideo(info)[0] || "unavailable";
-        setAvailableSourceModes(computeAvailableSourceModes(info));
+        const modes = orderModesForVideo(info);
+        const mode = modes[0] || "unavailable";
+        setAvailableSourceModes(modes);
         attemptedModesRef.current.add(mode);
         setSourceMode(mode);
         if (mode === "unavailable") {
@@ -789,32 +776,21 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
   }, [currentVideo, preferredCodec, preferredQuality, publishCaptions, handResumeToSource, playLocalFile, orderModesForVideo, setSourceForMode]);
   hardRetryRef.current = onHardRetry;
 
-  /** A method pick from the player menu: persist it, then jump the current
-   * video to it at its position. A method the video doesn't offer lands on
-   * the Auto order instead; picking the mode already playing is a no-op. */
+  /** A method pick from the player menu: persist it, then re-resolve the
+   * current video under it at its position. The method is enforced by the
+   * backend, so a pick is a fresh resolve rather than a reorder of the
+   * modes the last resolve offered. Picking the method already in force
+   * is a no-op. */
   const onSelectSourceMode = useCallback(
     (method: PlaybackMethod) => {
       const normalized = normalizePlaybackMethod(method);
+      if (normalized === currentPlaybackMethod()) return;
       void setSettingValue(SETTINGS.PLAYBACK_METHOD, normalized);
-      const info = streamInfoRef.current;
-      if (!info || isLocalMediaId(usePlayerStore.getState().currentVideo?.id)) return;
-      const ordered = orderSourceModesByMethod(computeAvailableSourceModes(info), normalized);
-      const target = ordered[0];
-      if (!target || target === sourceMode) return;
-      if (normalized !== "auto" && !availableMethodModes(computeAvailableSourceModes(info), normalized)) {
-        void logToBackend("warn", "playback method unavailable for this video, using auto order", {
-          method: normalized,
-          videoId: info.streamId,
-          available: computeAvailableSourceModes(info),
-        });
-      }
-      attemptedModesRef.current = new Set([target]);
-      handResumeToSource(info.isLive ? 0 : positionNow());
-      setSourceMode(target);
-      setSourceForMode(info, target, selectedQualityId || "auto", preferredCodec);
-      recordPlayerEvent(`video source method selected: ${normalized} -> ${target}`);
+      if (isLocalMediaId(usePlayerStore.getState().currentVideo?.id)) return;
+      recordPlayerEvent(`video source method selected: ${normalized}`);
+      onHardRetry();
     },
-    [sourceMode, selectedQualityId, preferredCodec, handResumeToSource, setSourceForMode],
+    [onHardRetry],
   );
 
   return {

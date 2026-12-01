@@ -165,7 +165,7 @@ export async function getVideoStoryboard(videoId: string): Promise<StoryboardLev
   return invokeBackend<StoryboardLevel[]>("get_video_storyboard", { videoId });
 }
 
-export async function getStreamInfo(videoId: string, refresh = false): Promise<StreamInfo> {
+export async function getStreamInfo(videoId: string, refresh = false, method?: string | null): Promise<StreamInfo> {
   if (!(await isTauriEnv())) {
     console.warn("Tauri not detected. Returning public fallback stream link.");
     return {
@@ -207,7 +207,7 @@ export async function getStreamInfo(videoId: string, refresh = false): Promise<S
       dashManifestUrl: null,
     };
   }
-  return invokeBackend<StreamInfo>("get_stream_info", { videoId, refresh });
+  return invokeBackend<StreamInfo>("get_stream_info", { videoId, refresh, method: method ?? null });
 }
 
 export interface SabrDebugState {
@@ -452,9 +452,31 @@ export async function deleteComment(deleteAction: string): Promise<boolean> {
   return invokeBackend<boolean>("delete_comment", { deleteAction });
 }
 
+/** Saves an edited own comment, with the update params and path its menu
+ * carried. `isReply` marks a reply, whose new text travels as `replyText`. */
+export async function updateComment(
+  updateParams: string,
+  updatePath: string | null,
+  isReply: boolean,
+  commentText: string,
+): Promise<boolean> {
+  return invokeBackend<boolean>("update_comment", {
+    updateParams,
+    updatePath,
+    isReply,
+    commentText,
+  });
+}
+
 /** Votes on a comment (like/dislike and their undos), with the toolbar command's endpoint. */
 export async function likeComment(endpointJson: string): Promise<void> {
   return invokeBackend<void>("like_comment", { endpointJson });
+}
+
+/** The author channel of a community post; null when the page names no author. */
+export async function postAuthorChannelId(postId: string): Promise<string | null> {
+  if (!(await isTauriEnv())) return null;
+  return invokeBackend<string | null>("post_author_channel_id", { postId });
 }
 
 /** Likes or unlikes a community post, with the toggle endpoint the posts page carried. */

@@ -45,6 +45,10 @@ describe("notification kinds", () => {
     expect(notificationKindLabel("NEW_VIDEO")).toBeNull();
     expect(notificationKindLabel("UPCOMING_LIVE")).toBe("Now live");
     expect(notificationKindLabel("NEW_SHORT")).toBe("Short");
+    expect(notificationKindLabel("VIDEO_REPLY")).toBe("Replied to your comment");
+    expect(notificationKindLabel("VIDEO_LIKE")).toBe("Liked your comment");
+    expect(notificationKindLabel("POST_REPLY")).toBe("Replied to your comment");
+    expect(notificationKindLabel("POST_LIKE")).toBe("Liked your comment");
   });
 
   it("opens a Short in the Shorts player", () => {
@@ -53,5 +57,17 @@ describe("notification kinds", () => {
     expect(notificationRoute({ kind: "NEW_SHORT", videoId: "s" })).toBe("/watch/s");
     useAppSettingsStore.setState({ values: {} });
     expect(notificationRoute({ kind: "UPCOMING_LIVE", videoId: "v" })).toBe("/watch/v");
+  });
+
+  it("opens a video comment interaction on the video", () => {
+    expect(notificationRoute({ kind: "VIDEO_REPLY", videoId: "v" })).toBe("/watch/v");
+    expect(notificationRoute({ kind: "VIDEO_LIKE", videoId: "v" })).toBe("/watch/v");
+  });
+
+  it("opens a post comment interaction on the owner's channel, once known", () => {
+    expect(notificationRoute({ kind: "POST_REPLY", videoId: "", targetChannelId: "UCowner" })).toBe(
+      "/channel/UCowner",
+    );
+    expect(notificationRoute({ kind: "POST_LIKE", videoId: "" })).toBeNull();
   });
 });

@@ -54,6 +54,20 @@ pub struct Comment {
     /// carried a delete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_action: Option<String>,
+    /// The own comment's edit offer from its menu: the params token and the
+    /// path it posts to. Null unless the comment is the viewer's own and its
+    /// menu carried an edit dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_params: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_path: Option<String>,
+    /// The edit is a reply, so its new text travels as `replyText` rather
+    /// than `commentText`.
+    #[serde(default)]
+    pub edit_is_reply: bool,
+    /// The edit dialog's pre-filled text, when the dialog carried one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_text: Option<String>,
     /// The toolbar's vote commands (`likeCommand` / `unlikeCommand` /
     /// `dislikeCommand` / `undislikeCommand`), each a bare
     /// `performCommentActionEndpoint` object as raw JSON to replay verbatim.

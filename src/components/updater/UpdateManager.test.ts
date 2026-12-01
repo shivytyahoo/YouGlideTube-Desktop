@@ -14,6 +14,7 @@ const STARTUP_MS = 4_000;
 describe("UpdateManager", () => {
   let root: Root;
   const checkForUpdates = vi.fn(async () => "uptodate" as const);
+  const checkWhatsNew = vi.fn(async () => {});
 
   const mount = () =>
     act(() => {
@@ -25,11 +26,13 @@ describe("UpdateManager", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     checkForUpdates.mockClear();
+    checkWhatsNew.mockClear();
     useUpdaterStore.setState({
       phase: "idle",
       autoCheck: true,
       prefsLoaded: true,
       checkForUpdates,
+      checkWhatsNew,
       loadPreferences: async () => {},
     });
   });
@@ -43,6 +46,7 @@ describe("UpdateManager", () => {
     mount();
     await pass(STARTUP_MS);
     expect(checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(checkWhatsNew).toHaveBeenCalledTimes(1);
     await pass(LONG_SESSION_CHECK_MS);
     expect(checkForUpdates).toHaveBeenCalledTimes(2);
     expect(checkForUpdates).toHaveBeenLastCalledWith({ silent: true });
@@ -61,5 +65,7 @@ describe("UpdateManager", () => {
     mount();
     await pass(STARTUP_MS + LONG_SESSION_CHECK_MS);
     expect(checkForUpdates).not.toHaveBeenCalled();
+    // What's new is about the version already installed, not a new update.
+    expect(checkWhatsNew).toHaveBeenCalled();
   });
 });

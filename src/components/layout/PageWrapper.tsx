@@ -147,8 +147,8 @@ export function PageWrapper() {
             isPlaylistDetailsPage
               || isMusicCollectionPage
               || isHistoryPage
-              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-              : "flex-1 overflow-y-auto"
+              ? "page-scroll flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "page-scroll flex-1 overflow-y-auto"
           }
         >
           {/*

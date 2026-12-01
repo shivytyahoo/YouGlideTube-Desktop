@@ -233,6 +233,22 @@ export interface PlayerState {
    */
   fullscreenPanel: FullscreenPanel | null;
   setFullscreenPanel: (panel: FullscreenPanel | null) => void;
+  /**
+   * A notification tap asked for a comment on this video; the watch page
+   * consumes it by opening the comments on that comment. Null when no tap
+   * is waiting.
+   */
+  pendingCommentsOpen: { videoId: string; commentId: string | null } | null;
+  requestCommentsOpen: (videoId: string, commentId: string | null) => void;
+  consumePendingCommentsOpen: () => void;
+  /**
+   * A notification tap asked for a comment on this community post; the
+   * channel page consumes it by opening the posts tab, and the post's card
+   * by opening its comments on that comment. Null when no tap is waiting.
+   */
+  pendingPostComments: { channelId: string; postId: string; commentId: string | null } | null;
+  requestPostComments: (channelId: string, postId: string, commentId: string | null) => void;
+  consumePendingPostComments: () => void;
   /** The watch page has a live chat or chat replay to show. */
   isLiveChatAvailable: boolean;
   /** The player's controls are showing; the mini player's own buttons fade with them. */
@@ -297,6 +313,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isChaptersPanelOpen: false,
   isQueuePanelOpen: false,
   fullscreenPanel: null,
+  pendingCommentsOpen: null,
+  pendingPostComments: null,
   isLiveChatAvailable: false,
   isPlayerChromeShown: true,
   isAmbientSpreadShown: false,
@@ -731,6 +749,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     isChaptersPanelOpen: false,
     isQueuePanelOpen: false,
     fullscreenPanel: null,
+    pendingCommentsOpen: null,
+    pendingPostComments: null,
     isLiveChatOpen: true,
   }),
   
@@ -850,6 +870,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     ...(fullscreenPanel === "queue" ? { isQueuePanelOpen: true, isChaptersPanelOpen: false } : {}),
     ...(fullscreenPanel === "chat" ? { isLiveChatOpen: true } : {}),
   }),
+  requestCommentsOpen: (videoId, commentId) => set({ pendingCommentsOpen: { videoId, commentId } }),
+  consumePendingCommentsOpen: () => set({ pendingCommentsOpen: null }),
+  requestPostComments: (channelId, postId, commentId) =>
+    set({ pendingPostComments: { channelId, postId, commentId } }),
+  consumePendingPostComments: () => set({ pendingPostComments: null }),
   setIsLiveChatAvailable: (isLiveChatAvailable) => set({ isLiveChatAvailable }),
   setIsPlayerChromeShown: (isPlayerChromeShown) => set({ isPlayerChromeShown }),
   setIsAmbientSpreadShown: (isAmbientSpreadShown) => set({ isAmbientSpreadShown }),

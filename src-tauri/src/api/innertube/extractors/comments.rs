@@ -625,6 +625,85 @@ fn menu_delete_action(surface: &Value) -> Option<String> {
     None
 }
 
+/// One server-issued edit: the params token, the path it posts to, whether
+/// the new text travels as `replyText`, and the dialog's pre-filled text.
+struct EditOffer {
+    params: String,
+    path: String,
+    is_reply: bool,
+    editable_text: Option<String>,
+}
+
+/// An edit dialog one of the menu item's shapes opens: its write and the
+/// pre-filled text. A top-level comment opens `updateCommentDialogEndpoint`
+/// (its text travels as `commentText`); a reply opens
+/// `updateCommentReplyDialogEndpoint` (its text travels as `replyText`).
+/// Matched by structure, never by label.
+fn edit_of(nav: &Value) -> Option<EditOffer> {
+    let root = unwrap_command(nav)?;
+    let dialog = root["updateCommentDialogEndpoint"]["dialog"]["commentDialogRenderer"]
+        .as_object();
+    if let Some(dialog) = dialog {
+        let button = &dialog["submitButton"]["buttonRenderer"];
+        let offer = replay_write(
+            button_command(button)?,
+            "updateCommentEndpoint",
+            "updateCommentParams",
+            "comment/update_comment",
+        )?;
+        return Some(EditOffer {
+            params: offer.params,
+            path: offer.path,
+            is_reply: false,
+            editable_text: text_of(&dialog["editableText"]),
+        });
+    }
+    let dialog =
+        root["updateCommentReplyDialogEndpoint"]["dialog"]["commentReplyDialogRenderer"]
+            .as_object()?;
+    let button = &dialog["replyButton"]["buttonRenderer"];
+    let offer = replay_write(
+        button_command(button)?,
+        "updateCommentReplyEndpoint",
+        "updateReplyParams",
+        "comment/update_comment_reply",
+    )?;
+    Some(EditOffer {
+        params: offer.params,
+        path: offer.path,
+        is_reply: true,
+        editable_text: text_of(&dialog["editableText"]),
+    })
+}
+
+/// The viewer's own comment's edit offer, matched by structure — never by
+/// (localized) label or icon, so any language shows the same offer. Only
+/// called for `isCurrentUser` comments. Same menu walk as the delete action.
+fn menu_edit_offer(surface: &Value) -> Option<EditOffer> {
+    let menu = surface.get("menuCommand")?;
+    let mut renderers = Vec::new();
+    find_all_key_objects(menu, "menuRenderer", &mut renderers);
+    for renderer in renderers {
+        let items = renderer["items"].as_array()?;
+        for item in items {
+            let Some(renderer) = item.as_object() else {
+                continue;
+            };
+            let nav = renderer.values().find_map(|value| {
+                value
+                    .as_object()
+                    .filter(|object| object.contains_key("navigationEndpoint"))
+                    .and_then(|_| value.get("navigationEndpoint"))
+            });
+            let Some(nav) = nav else { continue };
+            if let Some(edit) = edit_of(nav) {
+                return Some(edit);
+            }
+        }
+    }
+    None
+}
+
 fn build_comment_from_view_model(
     view_model: &Value,
     replies_renderer: Option<&Value>,
@@ -660,6 +739,11 @@ fn build_comment_from_view_model(
     let reply = toolbar_surface.and_then(reply_write);
     let delete_action = if is_own {
         toolbar_surface.and_then(menu_delete_action)
+    } else {
+        None
+    };
+    let edit_offer = if is_own {
+        toolbar_surface.and_then(menu_edit_offer)
     } else {
         None
     };
@@ -755,6 +839,10 @@ fn build_comment_from_view_model(
         reply_path: reply.as_ref().map(|offer| offer.path.clone()),
         is_own,
         delete_action,
+        edit_params: edit_offer.as_ref().map(|offer| offer.params.clone()),
+        edit_path: edit_offer.as_ref().map(|offer| offer.path.clone()),
+        edit_is_reply: edit_offer.as_ref().is_some_and(|offer| offer.is_reply),
+        edit_text: edit_offer.and_then(|offer| offer.editable_text),
     })
 }
 
@@ -1044,6 +1132,98 @@ impl InnertubeClient {
             "This comment has no delete action — open the comments again.",
         )
         .await
+    }
+
+    /// Saves an edited own comment: the menu's update params on their own
+    /// path, as Android's `YouTubeRepository.updateComment` does. A reply's
+    /// new text travels as `replyText`, a top-level comment's as
+    /// `commentText`.
+    pub async fn update_comment(
+        &self,
+        update_params: &str,
+        update_path: Option<&str>,
+        is_reply: bool,
+        comment_text: &str,
+    ) -> AppResult<()> {
+        self.require_signed_in()?;
+        let params = update_params.trim();
+        if params.is_empty() {
+            return Err(AppError::Validation(
+                "This comment has no edit to save with — open the comments again."
+                    .to_string(),
+            ));
+        }
+        let text = comment_text.trim();
+        if text.is_empty() {
+            return Err(AppError::Validation(
+                "Write something before saving the edit.".to_string(),
+            ));
+        }
+        if text.chars().count() > 10_000 {
+            return Err(AppError::Validation(
+                "An edited comment can be at most 10,000 characters.".to_string(),
+            ));
+        }
+        let path = update_path
+            .filter(|path| {
+                path.starts_with("comment/")
+                    && path.len() > "comment/".len()
+                    && !path.contains("//")
+                    && !path.ends_with('/')
+                    && path
+                        .chars()
+                        .all(|c| c.is_lowercase() || c.is_ascii_digit() || c == '_' || c == '/')
+            })
+            .unwrap_or(if is_reply {
+                "comment/update_comment_reply"
+            } else {
+                "comment/update_comment"
+            });
+        match self
+            .post_update_comment(path, params, is_reply, text, false)
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(TransportError::Status { code: 404, .. }) => {
+                tracing::info!("comment update answered 404; retrying with X-Goog-AuthUser");
+                self.post_update_comment(path, params, is_reply, text, true)
+                    .await
+                    .map_err(|error| to_app_error(path, &error))?;
+                Ok(())
+            }
+            Err(error) => Err(to_app_error(path, &error)),
+        }
+    }
+
+    /// One comment-update attempt, with the account-slot header only when
+    /// `auth_user` asks for it.
+    async fn post_update_comment(
+        &self,
+        path: &str,
+        params: &str,
+        is_reply: bool,
+        text: &str,
+        auth_user: bool,
+    ) -> Result<(), TransportError> {
+        let mut payload = if is_reply {
+            serde_json::json!({
+                "updateReplyParams": params,
+                "replyText": text,
+            })
+        } else {
+            serde_json::json!({
+                "updateCommentParams": params,
+                "commentText": text,
+            })
+        };
+        let extra: &[(&'static str, &'static str)] = if auth_user {
+            &[("X-Goog-AuthUser", "0")]
+        } else {
+            &[]
+        };
+        self.post_innertube_extra(path, &clients::WEB, &mut payload, extra)
+            .await?;
+        Ok(())
     }
 
     /// Votes on a comment (like/dislike and their undos): the toolbar
@@ -1416,6 +1596,17 @@ mod tests {
                             "serviceEndpoint": { "performCommentActionEndpoint": { "actions": [{ "type": "delete" }] } },
                         } } } } },
                     } } },
+                    { "menuNavigationItemRenderer": { "navigationEndpoint": {
+                        "updateCommentDialogEndpoint": { "dialog": { "commentDialogRenderer": {
+                            "editableText": { "simpleText": "hello" },
+                            "submitButton": { "buttonRenderer": {
+                                "serviceEndpoint": {
+                                    "updateCommentEndpoint": { "updateCommentParams": "EDIT_TOKEN" },
+                                    "commandMetadata": { "webCommandMetadata": { "apiUrl": "/youtubei/v1/comment/update_comment" } },
+                                },
+                            } },
+                        } } },
+                    } } },
                 ] } },
             } }),
         );
@@ -1457,6 +1648,21 @@ mod tests {
             Some(r#"{"actions":[{"type":"undislike"}]}"#)
         );
         assert_eq!(comment.like_count_liked_text.as_deref(), Some("4"));
+    }
+
+    /// An own comment's menu also carries its edit offer: the update token
+    /// and path, and the dialog's pre-filled text.
+    #[test]
+    fn an_own_comment_carries_its_edit_offer() {
+        let mut view_model = view_model();
+        view_model["toolbarSurfaceKey"] = serde_json::json!("surface-1");
+        let comment =
+            build_comment_from_view_model(&view_model, None, &surface_mutations(), None, false)
+                .expect("comment");
+        assert_eq!(comment.edit_params.as_deref(), Some("EDIT_TOKEN"));
+        assert_eq!(comment.edit_path.as_deref(), Some("comment/update_comment"));
+        assert!(!comment.edit_is_reply);
+        assert_eq!(comment.edit_text.as_deref(), Some("hello"));
     }
 
     #[test]

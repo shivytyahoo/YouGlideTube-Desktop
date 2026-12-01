@@ -25,6 +25,8 @@ interface WatchSidePanelsProps {
   chapters: VideoChapter[];
   autoChapters: boolean;
   videoThumbnail?: string;
+  /** A notification tap asked for this comment: the fullscreen comments panel opens on it. */
+  targetCommentId?: string | null;
 }
 
 /*
@@ -32,7 +34,7 @@ interface WatchSidePanelsProps {
   fullscreen, whichever one was opened there moves into the panel beside the video,
   and stays drawn while that panel slides shut.
 */
-export function WatchSidePanels({ videoId, chat, commentsAvailable, chapters, autoChapters, videoThumbnail }: WatchSidePanelsProps) {
+export function WatchSidePanels({ videoId, chat, commentsAvailable, chapters, autoChapters, videoThumbnail, targetCommentId }: WatchSidePanelsProps) {
   const isFullscreen = usePlayerStore((s) => s.isVideoFullscreen);
   const fullscreenPanel = usePlayerStore((s) => s.fullscreenPanel);
   const setFullscreenPanel = usePlayerStore((s) => s.setFullscreenPanel);
@@ -80,7 +82,7 @@ export function WatchSidePanels({ videoId, chat, commentsAvailable, chapters, au
       )
       : shownPanel === "comments" ? (
         <Suspense fallback={null}>
-          <CommentsSection videoId={videoId} fill onClose={() => setFullscreenPanel(null)} />
+          <CommentsSection videoId={videoId} fill targetCommentId={targetCommentId} onClose={() => setFullscreenPanel(null)} />
         </Suspense>
       )
       : null;

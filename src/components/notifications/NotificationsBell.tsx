@@ -9,6 +9,7 @@ import {
   onNotificationActivated,
   type NotificationRecord,
 } from "../../lib/api/notifications";
+import { postAuthorChannelId } from "../../lib/api/youtube";
 import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { prefetchStreamInfo } from "../../lib/streamResolution";
 import { getString } from "../../lib/i18n/index";
@@ -21,11 +22,22 @@ import {
 } from "../../lib/notificationGrouping";
 import { showSaveFailedToast, showSaveToast } from "../../lib/saveToast";
 import { useUiStore } from "../../store/useUiStore";
+import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUpcomingReminderStore } from "../../store/useUpcomingReminderStore";
 import { useWatchLaterStore } from "../../store/useWatchLaterStore";
 import type { VideoSummary } from "../../types/video";
 import { alignToEnd } from "../../lib/direction";
 import { joinIsolated } from "../../lib/direction";
+
+/** The fields opening a notification needs: a full inbox record, or the
+ * toast activation's own target when the record is not in the list. */
+interface NotificationTarget {
+  kind: string;
+  videoId: string;
+  targetPostId?: string | null;
+  targetCommentId?: string | null;
+  targetChannelId?: string | null;
+}
 
 function NotificationThumbnail({ src, alt }: { src: string | null; alt: string }) {
   const imageSrc = useProxiedImageUrl(src);
@@ -58,6 +70,8 @@ function NotificationItem({
   onSave: (notification: NotificationRecord) => void;
 }) {
   const kindLabel = notificationKindLabel(notification.kind);
+  // A post interaction has no video to save; the save button stays hidden for it.
+  const canSave = notification.kind !== "POST_REPLY" && notification.kind !== "POST_LIKE";
   return (
     <div
       role="button"
@@ -94,18 +108,20 @@ function NotificationItem({
         {!notification.isRead && (
           <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-primary)]" aria-hidden />
         )}
-        <button
-          type="button"
-          title={getString("notifications_save_to_watch_later")}
-          aria-label={getString("notifications_save_to_watch_later")}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSave(notification);
-          }}
-          className="grid h-7 w-7 place-items-center rounded-full text-chrome-neutral-500 opacity-0 transition-colors duration-200 ease-out hover:bg-surface-container-highest hover:text-chrome-neutral-200 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary group-hover:opacity-100"
-        >
-          <Clock3 size={15} />
-        </button>
+        {canSave && (
+          <button
+            type="button"
+            title={getString("notifications_save_to_watch_later")}
+            aria-label={getString("notifications_save_to_watch_later")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSave(notification);
+            }}
+            className="grid h-7 w-7 place-items-center rounded-full text-chrome-neutral-500 opacity-0 transition-colors duration-200 ease-out hover:bg-surface-container-highest hover:text-chrome-neutral-200 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary group-hover:opacity-100"
+          >
+            <Clock3 size={15} />
+          </button>
+        )}
         <button
           type="button"
           title={getString("notifications_dismiss")}
@@ -163,16 +179,60 @@ export function NotificationsBell() {
     };
   }, [loadNotifications, loadReminders, forgetReminders, prependNotifications]);
 
-  // Clicking a native system toast opens and plays that video in the app;
+  // Opens what a notification is about: a video (on the comment, for a
+  // comment interaction), or a community post's comments. A post's owner
+  // channel is resolved at tap time when the record does not carry it; false
+  // when the target cannot be opened, and the caller stays put then.
+  const openNotification = useCallback(
+    async (target: NotificationTarget): Promise<boolean> => {
+      if (target.kind === "POST_REPLY" || target.kind === "POST_LIKE") {
+        const postId = target.targetPostId;
+        if (!postId) return false;
+        let channelId = target.targetChannelId ?? null;
+        if (!channelId) {
+          try {
+            channelId = await postAuthorChannelId(postId);
+          } catch (error) {
+            console.error("Failed to resolve the post's author channel", error);
+            return false;
+          }
+        }
+        if (!channelId) return false;
+        usePlayerStore.getState().requestPostComments(channelId, postId, target.targetCommentId ?? null);
+        navigate(`/channel/${channelId}`);
+        return true;
+      }
+      const route = notificationRoute(target);
+      if (route === null || !target.videoId) return false;
+      if (target.kind === "VIDEO_REPLY" || target.kind === "VIDEO_LIKE") {
+        usePlayerStore.getState().requestCommentsOpen(target.videoId, target.targetCommentId ?? null);
+      }
+      if (target.videoId) prefetchStreamInfo(target.videoId);
+      navigate(route);
+      return true;
+    },
+    [navigate],
+  );
+
+  // Clicking a native system toast opens the notification's target in the app;
   // the tap is what clears its badge.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let active = true;
-    void onNotificationActivated((videoId) => {
-      const notification = notificationsRef.current.find((item) => item.videoId === videoId);
+    void onNotificationActivated((activation) => {
+      const notification = notificationsRef.current.find(
+        (item) =>
+          (activation.entryId !== undefined && item.entryId === activation.entryId) ||
+          (activation.videoId !== undefined && item.videoId === activation.videoId),
+      );
       if (notification) void markRead(notification.id);
-      prefetchStreamInfo(videoId);
-      navigate(`/watch/${videoId}`);
+      void openNotification({
+        kind: activation.kind ?? notification?.kind ?? "NEW_VIDEO",
+        videoId: activation.videoId ?? notification?.videoId ?? "",
+        targetPostId: activation.postId ?? notification?.targetPostId ?? null,
+        targetCommentId: activation.commentId ?? notification?.targetCommentId ?? null,
+        targetChannelId: notification?.targetChannelId ?? null,
+      });
     }).then((fn) => {
       if (active) unlisten = fn;
       else fn();
@@ -181,7 +241,7 @@ export function NotificationsBell() {
       active = false;
       unlisten?.();
     };
-  }, [navigate, markRead]);
+  }, [markRead, openNotification]);
 
   const open = anchor !== null;
 
@@ -204,11 +264,12 @@ export function NotificationsBell() {
     (notification: NotificationRecord) => {
       // Tapping a notification to watch it is what clears its badge.
       void markRead(notification.id);
-      closePanel();
-      prefetchStreamInfo(notification.videoId);
-      navigate(notificationRoute(notification));
+      void openNotification(notification).then((opened) => {
+        if (opened) closePanel();
+        else showToast({ message: getString("notifications_post_open_failed"), variant: "error" });
+      });
     },
-    [closePanel, markRead, navigate],
+    [closePanel, markRead, openNotification, showToast],
   );
 
   const handleRefresh = useCallback(async () => {

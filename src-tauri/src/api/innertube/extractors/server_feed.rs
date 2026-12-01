@@ -50,6 +50,8 @@ pub const FE_SUBSCRIPTIONS: &str = "FEsubscriptions";
 pub const FE_HISTORY: &str = "FEhistory";
 /// The Home feed.
 pub const FE_WHAT_TO_WATCH: &str = "FEwhat_to_watch";
+/// The account's notifications inbox.
+pub const FE_NOTIFICATIONS: &str = "FEnotifications";
 /// The account's own playlists.
 pub const FE_PLAYLIST_AGGREGATION: &str = "FEplaylist_aggregation";
 /// Watch Later, addressed as a playlist.

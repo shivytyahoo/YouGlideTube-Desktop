@@ -110,9 +110,9 @@ use commands::notes::{
     delete_notes, list_notes, restore_notes, save_note, save_note_subject, save_notes_order,
 };
 use commands::notifications::{
-    cancel_upcoming_reminder, check_subscriptions_now, clear_notifications, delete_notification,
-    get_notifications, get_unread_notification_count, get_upcoming_reminders,
-    mark_notification_read, restore_notification, set_upcoming_reminder,
+    cancel_upcoming_reminder, check_comment_interactions_now, check_subscriptions_now,
+    clear_notifications, delete_notification, get_notifications, get_unread_notification_count,
+    get_upcoming_reminders, mark_notification_read, restore_notification, set_upcoming_reminder,
 };
 #[cfg(not(target_os = "macos"))]
 use commands::pip::PIP_WINDOW_LABEL;
@@ -146,7 +146,8 @@ use commands::youtube::{
     get_search_suggestions, get_sponsorblock_segments, get_stream_info,
     get_subscription_rotation_feed, get_subscription_rss_feed, get_unplayable_video_ids,
     get_video_category, get_video_details, get_video_metadata, get_video_storyboard, like_comment,
-    like_post, parse_subscription_export, resolve_channel_id, scan_subscription_collaborations,
+    like_post, parse_subscription_export, post_author_channel_id, resolve_channel_id,
+    scan_subscription_collaborations, update_comment,
     search_videos, send_live_chat_message, stream_subscription_rss_feed,
     submit_sponsorblock_segment,
 };
@@ -618,9 +619,11 @@ pub fn run() {
             get_mix_playlist,
             get_comments,
             get_post_comments,
+            post_author_channel_id,
             create_comment,
             create_comment_reply,
             delete_comment,
+            update_comment,
             like_comment,
             like_post,
             get_live_chat,
@@ -868,6 +871,7 @@ pub fn run() {
             set_upcoming_reminder,
             cancel_upcoming_reminder,
             check_subscriptions_now,
+            check_comment_interactions_now,
             // --- Discord Rich Presence ---
             set_discord_presence,
             clear_discord_presence,

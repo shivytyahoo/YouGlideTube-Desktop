@@ -54,6 +54,22 @@ export function Watch() {
   const { loadSubscriptions } = useSubscriptionStore();
   const commentsEnabled = useAppSettingsStore((state) => state.values[SETTINGS.COMMENTS_ENABLED] !== "false");
   const commentsPreviewEnabled = useAppSettingsStore((state) => state.values[SETTINGS.COMMENTS_PREVIEW] !== "false");
+  // A notification tap asked for one comment on this video: open the comments
+  // on it, and in fullscreen also open the comments side panel.
+  const pendingCommentsOpen = usePlayerStore((s) => s.pendingCommentsOpen);
+  const consumePendingCommentsOpen = usePlayerStore((s) => s.consumePendingCommentsOpen);
+  const isVideoFullscreen = usePlayerStore((s) => s.isVideoFullscreen);
+  const setFullscreenPanel = usePlayerStore((s) => s.setFullscreenPanel);
+  const [targetCommentId, setTargetCommentId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingCommentsOpen || pendingCommentsOpen.videoId !== videoId) return;
+    setTargetCommentId(pendingCommentsOpen.commentId);
+    consumePendingCommentsOpen();
+    if (isVideoFullscreen) setFullscreenPanel("comments");
+  }, [pendingCommentsOpen, videoId, consumePendingCommentsOpen, isVideoFullscreen, setFullscreenPanel]);
+  useEffect(() => {
+    setTargetCommentId(null);
+  }, [videoId]);
   const relatedVideosEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_RELATED_VIDEOS] !== "false");
   const relatedCardStyle = useAppSettingsStore((state) => state.values[SETTINGS.RELATED_CARD_STYLE]) === "full_width" ? "full_width" : "compact";
   const liveChatEnabled = useAppSettingsStore((state) => state.values[SETTINGS.LIVE_CHAT_ENABLED] !== "false");
@@ -282,13 +298,14 @@ export function Watch() {
       }
       comments={commentsEnabled && commentsPreviewEnabled && !offlineRecord && !isLocalFile && playbackSettled ? (
         <Suspense fallback={<div className="h-32" />}>
-          <CommentsSection videoId={videoId} />
+          <CommentsSection videoId={videoId} targetCommentId={targetCommentId} />
         </Suspense>
       ) : null}
       sidebar={
         <>
           <WatchSidePanels
             videoId={videoId}
+            targetCommentId={targetCommentId}
             chat={
               (videoDetails?.isLive || videoDetails?.hasChatReplay) && liveChatEnabled
                 ? { isReplay: !videoDetails.isLive }

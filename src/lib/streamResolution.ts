@@ -30,6 +30,13 @@ type CacheEntry = { info: StreamInfo; resolvedAt: number };
 const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<StreamInfo>>();
 
+/** A forced method resolves its own clients, so its answer is cached apart
+ * from the Auto one — a cached Auto response must never stand in for a
+ * forced resolve, nor the reverse. */
+function cacheKey(videoId: string, method: string): string {
+  return method === "auto" ? videoId : `${method}:${videoId}`;
+}
+
 const prefetchQueue: string[] = [];
 let activePrefetches = 0;
 
@@ -42,18 +49,19 @@ export function setStreamPrefetchEnabled(enabled: boolean): void {
   if (!enabled) prefetchQueue.length = 0;
 }
 
-function readCache(videoId: string): StreamInfo | null {
-  const entry = cache.get(videoId);
+function readCache(videoId: string, method = "auto"): StreamInfo | null {
+  const key = cacheKey(videoId, method);
+  const entry = cache.get(key);
   if (!entry) return null;
   if (Date.now() - entry.resolvedAt >= STREAM_INFO_TTL_MS) {
-    cache.delete(videoId);
+    cache.delete(key);
     return null;
   }
   return entry.info;
 }
 
-function writeCache(videoId: string, info: StreamInfo, resolvedAt = Date.now()) {
-  cache.set(videoId, { info, resolvedAt });
+function writeCache(videoId: string, method: string, info: StreamInfo, resolvedAt = Date.now()) {
+  cache.set(cacheKey(videoId, method), { info, resolvedAt });
   for (const [key, entry] of cache) {
     if (Date.now() - entry.resolvedAt >= STREAM_INFO_TTL_MS) cache.delete(key);
   }
@@ -64,19 +72,21 @@ function writeCache(videoId: string, info: StreamInfo, resolvedAt = Date.now()) 
   }
 }
 
-/** The underlying request, shared by every caller asking for the same video. */
-function requestStreamInfo(videoId: string): Promise<StreamInfo> {
-  const existing = inFlight.get(videoId);
+/** The underlying request, shared by every caller asking for the same video
+ * under the same method. */
+function requestStreamInfo(videoId: string, method = "auto"): Promise<StreamInfo> {
+  const key = cacheKey(videoId, method);
+  const existing = inFlight.get(key);
   if (existing) return existing;
 
-  const request = getStreamInfo(videoId).then((info) => {
-    writeCache(videoId, info);
+  const request = getStreamInfo(videoId, false, method).then((info) => {
+    writeCache(videoId, method, info);
     return info;
   });
   const tracked = request.finally(() => {
-    if (inFlight.get(videoId) === tracked) inFlight.delete(videoId);
+    if (inFlight.get(key) === tracked) inFlight.delete(key);
   });
-  inFlight.set(videoId, tracked);
+  inFlight.set(key, tracked);
   return tracked;
 }
 
@@ -86,23 +96,25 @@ export interface ResolveStreamOptions {
   timeoutMs?: number;
   /** Walk a fresh client ladder instead of reusing a cached response. */
   refresh?: boolean;
+  /** The forced playback method; Auto (the default) walks the full ladder. */
+  method?: string;
 }
 
 export function resolveStreamInfo(
   videoId: string,
-  { timeoutMs, refresh = false }: ResolveStreamOptions = {},
+  { timeoutMs, refresh = false, method = "auto" }: ResolveStreamOptions = {},
 ): Promise<StreamInfo> {
   if (refresh) invalidateStreamInfo(videoId);
 
-  const cached = refresh ? null : readCache(videoId);
+  const cached = refresh ? null : readCache(videoId, method);
   if (cached) return Promise.resolve(cached);
 
   const request = refresh
-    ? getStreamInfo(videoId, true).then((info) => {
-        writeCache(videoId, info);
+    ? getStreamInfo(videoId, true, method).then((info) => {
+        writeCache(videoId, method, info);
         return info;
       })
-    : requestStreamInfo(videoId);
+    : requestStreamInfo(videoId, method);
   if (!timeoutMs) return request;
 
   return Promise.race([
@@ -168,12 +180,21 @@ export function readStreamInfoEntry(videoId: string): CacheEntry | null {
 export function primeStreamInfo(videoId: string, info: StreamInfo, resolvedAt: number) {
   if (!Number.isFinite(resolvedAt)) return;
   if (Date.now() - resolvedAt >= STREAM_INFO_TTL_MS) return;
-  writeCache(videoId, info, resolvedAt);
+  writeCache(videoId, "auto", info, resolvedAt);
 }
 
+/** Drops every cached resolve for [videoId], under every method: a fresh
+ * ladder walk must not be answered by an entry another method left behind. */
 export function invalidateStreamInfo(videoId: string) {
-  cache.delete(videoId);
-  inFlight.delete(videoId);
+  for (const key of [...cache.keys()]) {
+    if (key === videoId || key.endsWith(`:${videoId}`)) cache.delete(key);
+  }
+  for (const key of [...inFlight.keys()]) {
+    if (key === videoId || key.endsWith(`:${videoId}`)) inFlight.delete(key);
+  }
+  for (let index = prefetchQueue.length - 1; index >= 0; index -= 1) {
+    if (prefetchQueue[index] === videoId) prefetchQueue.splice(index, 1);
+  }
 }
 
 export function clearStreamInfoCache() {

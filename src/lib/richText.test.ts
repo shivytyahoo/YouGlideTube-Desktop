@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkifyPlain, richSegments } from "./richText";
+import { linkifyPlain, richSegments, withPlainHashtags } from "./richText";
 
 describe("linkifyPlain", () => {
   it("links web addresses, timestamps and hashtags", () => {
@@ -20,6 +20,44 @@ describe("linkifyPlain", () => {
 
   it("does not take numbers or anchors for hashtags", () => {
     expect(linkifyPlain("issue #123 and a#b").spans).toEqual([]);
+  });
+});
+
+describe("withPlainHashtags", () => {
+  it("adds a bare hashtag next to a server span", () => {
+    const rich = withPlainHashtags({
+      text: "see 1:05 #Pop",
+      spans: [{ start: 4, length: 4, target: { kind: "timestamp", seconds: 65 } }],
+      emojis: [],
+    });
+    expect(rich.spans.map((span) => span.target)).toEqual([
+      { kind: "timestamp", seconds: 65 },
+      { kind: "hashtag", tag: "#Pop" },
+    ]);
+  });
+
+  it("keeps a hashtag the server already linked", () => {
+    const rich = withPlainHashtags({
+      text: "#Pop",
+      spans: [{ start: 0, length: 4, target: { kind: "hashtag", tag: "#Pop" } }],
+      emojis: [],
+    });
+    expect(rich.spans).toHaveLength(1);
+    expect(rich.spans[0]?.target).toEqual({ kind: "hashtag", tag: "#Pop" });
+  });
+
+  it("does not tag a hash inside a plain URL fragment", () => {
+    const rich = withPlainHashtags({
+      text: "see https://example.com/page#part #Pop",
+      spans: [],
+      emojis: [],
+    });
+    expect(rich.spans.map((span) => span.target)).toEqual([{ kind: "hashtag", tag: "#Pop" }]);
+  });
+
+  it("leaves numbers-only tags alone", () => {
+    const rich = withPlainHashtags({ text: "issue #123", spans: [], emojis: [] });
+    expect(rich.spans).toEqual([]);
   });
 });
 

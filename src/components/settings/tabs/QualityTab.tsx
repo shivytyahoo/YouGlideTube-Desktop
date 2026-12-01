@@ -73,10 +73,12 @@ export function QualityTab() {
         >
           <Select value={playbackMethod} onChange={setPlaybackMethod} options={[
             { value: 'auto', label: getString('settings_playback_method_auto') },
-            { value: 'dash', label: getString('settings_playback_method_dash') },
+            { value: 'visionos', label: getString('settings_playback_method_visionos') },
+            { value: 'ios_producer', label: getString('settings_playback_method_ios_producer') },
+            { value: 'android_vr', label: getString('settings_playback_method_android_vr') },
+            { value: 'kids', label: getString('settings_playback_method_kids') },
             { value: 'sabr', label: getString('settings_playback_method_sabr') },
-            { value: 'hls', label: getString('settings_playback_method_hls') },
-            { value: 'direct', label: getString('settings_playback_method_direct') },
+            { value: 'tv', label: getString('settings_playback_method_tv') },
           ]} />
         </SettingItem>
         <SettingItem

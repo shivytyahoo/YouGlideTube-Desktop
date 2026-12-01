@@ -14,6 +14,30 @@ pub struct NotificationRecord {
     pub kind: String,
     pub is_read: bool,
     pub created_at: i64,
+    /// Stable entry id: the video id for uploads, the notification id for comment interactions.
+    #[serde(default)]
+    pub entry_id: Option<String>,
+    /// Who replied or liked, for comment interactions.
+    #[serde(default)]
+    pub actor_name: Option<String>,
+    /// The feed's short message, for comment interactions.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// The video the interaction is on, for video comment interactions.
+    #[serde(default)]
+    pub target_video_id: Option<String>,
+    /// The community post the interaction is on, for post comment interactions.
+    #[serde(default)]
+    pub target_post_id: Option<String>,
+    /// The comment the interaction is on, when the feed names it.
+    #[serde(default)]
+    pub target_comment_id: Option<String>,
+    /// The post owner's channel, resolved at tap time for post interactions.
+    #[serde(default)]
+    pub target_channel_id: Option<String>,
+    /// The actor's avatar, for comment interactions.
+    #[serde(default)]
+    pub actor_avatar_url: Option<String>,
 }
 
 pub struct NewNotification {
@@ -25,6 +49,14 @@ pub struct NewNotification {
     pub published_text: Option<String>,
     pub kind: &'static str,
     pub created_at: i64,
+    pub entry_id: Option<String>,
+    pub actor_name: Option<String>,
+    pub message: Option<String>,
+    pub target_video_id: Option<String>,
+    pub target_post_id: Option<String>,
+    pub target_comment_id: Option<String>,
+    pub target_channel_id: Option<String>,
+    pub actor_avatar_url: Option<String>,
 }
 
 /// The inbox never grows past this: Android's `MAX_INBOX_ENTRIES`, trimmed
@@ -37,8 +69,9 @@ pub async fn insert_notification(
 ) -> AppResult<i64> {
     let result = sqlx::query(
         "INSERT INTO notifications
-            (video_id, title, channel_id, channel_name, thumbnail_url, published_text, kind, is_read, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            (video_id, title, channel_id, channel_name, thumbnail_url, published_text, kind, is_read, created_at,
+             entry_id, actor_name, message, target_video_id, target_post_id, target_comment_id, target_channel_id, actor_avatar_url)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&notification.video_id)
     .bind(&notification.title)
@@ -48,6 +81,14 @@ pub async fn insert_notification(
     .bind(&notification.published_text)
     .bind(notification.kind)
     .bind(notification.created_at)
+    .bind(&notification.entry_id)
+    .bind(&notification.actor_name)
+    .bind(&notification.message)
+    .bind(&notification.target_video_id)
+    .bind(&notification.target_post_id)
+    .bind(&notification.target_comment_id)
+    .bind(&notification.target_channel_id)
+    .bind(&notification.actor_avatar_url)
     .execute(pool)
     .await
     .map_err(AppError::from)?;
@@ -75,7 +116,8 @@ pub async fn list_notifications(
     limit: i64,
 ) -> AppResult<Vec<NotificationRecord>> {
     let rows = sqlx::query(
-        "SELECT id, video_id, title, channel_id, channel_name, thumbnail_url, published_text, kind, is_read, created_at
+        "SELECT id, video_id, title, channel_id, channel_name, thumbnail_url, published_text, kind, is_read, created_at,
+                entry_id, actor_name, message, target_video_id, target_post_id, target_comment_id, target_channel_id, actor_avatar_url
          FROM notifications
          ORDER BY created_at DESC, id DESC
          LIMIT ?",
@@ -98,6 +140,14 @@ pub async fn list_notifications(
             kind: r.get::<String, _>("kind"),
             is_read: r.get::<i64, _>("is_read") != 0,
             created_at: r.get::<i64, _>("created_at"),
+            entry_id: r.get::<Option<String>, _>("entry_id"),
+            actor_name: r.get::<Option<String>, _>("actor_name"),
+            message: r.get::<Option<String>, _>("message"),
+            target_video_id: r.get::<Option<String>, _>("target_video_id"),
+            target_post_id: r.get::<Option<String>, _>("target_post_id"),
+            target_comment_id: r.get::<Option<String>, _>("target_comment_id"),
+            target_channel_id: r.get::<Option<String>, _>("target_channel_id"),
+            actor_avatar_url: r.get::<Option<String>, _>("actor_avatar_url"),
         })
         .collect())
 }
@@ -134,8 +184,9 @@ pub async fn delete_notification(pool: &SqlitePool, id: i64) -> AppResult<()> {
 pub async fn restore_notification(pool: &SqlitePool, record: &NotificationRecord) -> AppResult<()> {
     sqlx::query(
         "INSERT OR REPLACE INTO notifications
-            (id, video_id, title, channel_id, channel_name, thumbnail_url, published_text, kind, is_read, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, video_id, title, channel_id, channel_name, thumbnail_url, published_text, kind, is_read, created_at,
+             entry_id, actor_name, message, target_video_id, target_post_id, target_comment_id, target_channel_id, actor_avatar_url)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(record.id)
     .bind(&record.video_id)
@@ -147,6 +198,14 @@ pub async fn restore_notification(pool: &SqlitePool, record: &NotificationRecord
     .bind(&record.kind)
     .bind(record.is_read)
     .bind(record.created_at)
+    .bind(&record.entry_id)
+    .bind(&record.actor_name)
+    .bind(&record.message)
+    .bind(&record.target_video_id)
+    .bind(&record.target_post_id)
+    .bind(&record.target_comment_id)
+    .bind(&record.target_channel_id)
+    .bind(&record.actor_avatar_url)
     .execute(pool)
     .await
     .map_err(AppError::from)?;
@@ -221,6 +280,14 @@ mod tests {
             published_text: None,
             kind: "NEW_VIDEO",
             created_at,
+            entry_id: None,
+            actor_name: None,
+            message: None,
+            target_video_id: None,
+            target_post_id: None,
+            target_comment_id: None,
+            target_channel_id: None,
+            actor_avatar_url: None,
         }
     }
 

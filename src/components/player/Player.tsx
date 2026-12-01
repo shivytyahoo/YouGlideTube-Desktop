@@ -6,7 +6,7 @@ import { PlayerErrorState } from "../ui/PlayerErrorState";
 import { CurrentVideoReminderButton } from "../watch/UpcomingReminderButton";
 import type { PlayerErrorInfo } from "../../lib/playerError";
 import { getString } from "../../lib/i18n/index";
-import type { PlaybackMethod, SourceMode } from "../../lib/useVideoStream";
+import type { PlaybackMethod } from "../../lib/useVideoStream";
 import { SUBTITLE_FONT_SCALES, usePlayerStore } from "../../store/usePlayerStore";
 import { useSettingsStore, type SponsorBlockCategory } from "../../store/useSettingsStore";
 import type {
@@ -147,8 +147,6 @@ type PlayerProps = {
   resumeTime?: number;
   onSelectQuality?: (variant: StreamVariant | "auto") => void;
   onSelectSourceMode?: (method: PlaybackMethod) => void;
-  /** The modes the current video offers, in Auto order; the menu lists these. */
-  availableSourceModes?: SourceMode[];
   /** The saved playback-method preference. */
   playbackMethod?: PlaybackMethod;
   onEnded?: () => void;
@@ -333,7 +331,6 @@ export const Player: React.FC<PlayerProps> = ({
   resumeTime = 0,
   onSelectQuality,
   onSelectSourceMode,
-  availableSourceModes = [],
   playbackMethod = "auto",
   onEnded,
   onTimeUpdate,
@@ -2917,7 +2914,6 @@ export const Player: React.FC<PlayerProps> = ({
         isLive={isLive}
         onSelectQuality={onSelectQuality}
         onSelectSourceMode={onSelectSourceMode}
-        availableSourceModes={availableSourceModes}
         playbackMethod={playbackMethod}
         captions={captions}
         selectedCaptionId={selectedCaptionId}

@@ -31,6 +31,45 @@ describe("video fullscreen", () => {
   });
 });
 
+describe("pending comment opens", () => {
+  it("holds a video comment request until the watch page consumes it", () => {
+    usePlayerStore.getState().requestCommentsOpen("v1", "Ugy1");
+
+    expect(usePlayerStore.getState().pendingCommentsOpen).toEqual({
+      videoId: "v1",
+      commentId: "Ugy1",
+    });
+
+    usePlayerStore.getState().consumePendingCommentsOpen();
+
+    expect(usePlayerStore.getState().pendingCommentsOpen).toBeNull();
+  });
+
+  it("holds a post comment request until the post's card consumes it", () => {
+    usePlayerStore.getState().requestPostComments("UCowner", "Ugkx1", "Ugz1");
+
+    expect(usePlayerStore.getState().pendingPostComments).toEqual({
+      channelId: "UCowner",
+      postId: "Ugkx1",
+      commentId: "Ugz1",
+    });
+
+    usePlayerStore.getState().consumePendingPostComments();
+
+    expect(usePlayerStore.getState().pendingPostComments).toBeNull();
+  });
+
+  it("drops pending comment requests when the player is dismissed", () => {
+    usePlayerStore.getState().requestCommentsOpen("v1", null);
+    usePlayerStore.getState().requestPostComments("UCowner", "Ugkx1", null);
+
+    usePlayerStore.getState().dismissVideoPlayer();
+
+    expect(usePlayerStore.getState().pendingCommentsOpen).toBeNull();
+    expect(usePlayerStore.getState().pendingPostComments).toBeNull();
+  });
+});
+
 describe("enrichCurrentVideo", () => {
   it("keeps the same video object when the patch changes nothing", () => {
     usePlayerStore.getState().setQueue([{ id: "stub", title: "", channelName: "" }], 0);

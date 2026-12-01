@@ -43,6 +43,7 @@ export function CommentsSection({
   postCommentParams,
   fill = false,
   onClose,
+  targetCommentId,
 }: CommentsSectionProps) {
   const { status, account } = useGoogleAccount();
   const thread = useVideoComments(videoId, {
@@ -69,7 +70,9 @@ export function CommentsSection({
   useEffect(() => {
     setFilter("top");
     setDraft("");
-  }, [videoId]);
+    setHighlightedCommentId(null);
+    scrolledTargetRef.current = null;
+  }, [videoId, postId]);
   // Community posts have no playback to follow and keep YouTube's own orders.
   const filtersShown = !postId && thread.sortOptions.length >= 2;
   const isTimed = filtersShown && filter === "timed";
@@ -94,6 +97,22 @@ export function CommentsSection({
 
   const loading = isTimed ? timed.loading && comments.length === 0 : thread.loading;
   const hasMore = isTimed ? timed.hasMore : Boolean(thread.nextPageToken);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
+  // A notification tap asked for one comment: scroll it into view and
+  // highlight it once the page carrying it has loaded. Only the first page
+  // is searched — a target beyond it stays unopened in this version.
+  const scrolledTargetRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!targetCommentId || loading || comments.length === 0) return;
+    if (scrolledTargetRef.current === targetCommentId) return;
+    const element = listRef.current?.querySelector(
+      `[data-comment-id="${CSS.escape(targetCommentId)}"]`,
+    );
+    if (!element) return;
+    scrolledTargetRef.current = targetCommentId;
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedCommentId(targetCommentId);
+  }, [targetCommentId, loading, comments]);
   const loadingMore = isTimed ? timed.loading : thread.loadingMore;
   const loadMore = isTimed ? timed.loadMore : thread.loadMore;
   const emptyText = isTimed ? getString("comments_no_timed") : getString("watch_no_comments");
@@ -137,6 +156,7 @@ export function CommentsSection({
           reply
           onPostReply={postReply}
           onDelete={async (comment) => thread.deleteComment(comment.id)}
+          onEdit={async (comment, text) => thread.updateComment(comment.id, text)}
           onToggleLike={(comment) => void thread.toggleCommentLike(comment)}
           onToggleDislike={(comment) => void thread.toggleCommentDislike(comment)}
           deleteError={thread.deleteError?.id === node.comment.id ? thread.deleteError.message : null}
@@ -263,13 +283,14 @@ export function CommentsSection({
                 key={c.id || `comment-${idx}`}
                 data-comment-id={c.id}
                 className={`flex flex-col rounded-lg transition-colors duration-200 ease-out ${
-                  c.id === anchorId ? "bg-surface-container-high" : ""
+                  c.id === anchorId || c.id === highlightedCommentId ? "bg-surface-container-high" : ""
                 }`}
               >
                 <CommentItem
                   comment={c}
                   onPostReply={postReply}
                   onDelete={async (comment) => thread.deleteComment(comment.id)}
+                  onEdit={async (comment, text) => thread.updateComment(comment.id, text)}
                   onToggleLike={(comment) => void thread.toggleCommentLike(comment)}
                   onToggleDislike={(comment) => void thread.toggleCommentDislike(comment)}
                   deleteError={thread.deleteError?.id === c.id ? thread.deleteError.message : null}

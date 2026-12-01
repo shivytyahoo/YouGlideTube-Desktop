@@ -22,6 +22,7 @@ import { useChannelPage } from "../lib/useChannelPage";
 import { useChannelWatched } from "../lib/useChannelWatched";
 import { useInfiniteScroll } from "../lib/useInfiniteScroll";
 import { usePublishTitle } from "../lib/usePublishTitle";
+import { usePlayerStore } from "../store/usePlayerStore";
 import { channelTabsFor, useChannelShortsTabKept, useShortsEnabled } from "../lib/useShortsContent";
 import type {
   ChannelFilterOption,
@@ -151,6 +152,16 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
         : { kind: tab.kind, request: { key: `p:${tab.params}`, params: tab.params } },
     );
   }, []);
+
+  // A notification tap asked for a comment on one of this channel's posts:
+  // open the posts tab so the post's card can open its comments on it.
+  const pendingPostComments = usePlayerStore((s) => s.pendingPostComments);
+  useEffect(() => {
+    if (!pendingPostComments || pendingPostComments.channelId !== channelId) return;
+    if (view.kind === "posts") return;
+    const postsTab = tabs.find((tab) => tab.kind === "posts");
+    if (postsTab) openTab(postsTab);
+  }, [pendingPostComments, channelId, tabs, view.kind, openTab]);
 
   const canSeeAll = useCallback(
     (section: ChannelSection) => !!section.more?.playlistId || !!tabForSection(section, tabs),

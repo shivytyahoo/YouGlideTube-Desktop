@@ -69,7 +69,29 @@ describe("resolveStreamInfo", () => {
     await mod.resolveStreamInfo("a", { refresh: true });
 
     expect(getStreamInfo).toHaveBeenCalledTimes(2);
-    expect(getStreamInfo).toHaveBeenLastCalledWith("a", true);
+    expect(getStreamInfo).toHaveBeenLastCalledWith("a", true, "auto");
+  });
+
+  it("caches a forced method apart from Auto", async () => {
+    const getStreamInfo = vi.fn().mockImplementation(() => Promise.resolve(makeInfo("a")));
+    const mod = await loadModule(getStreamInfo);
+
+    const auto = await mod.resolveStreamInfo("a");
+    const forced = await mod.resolveStreamInfo("a", { method: "visionos" });
+    expect(getStreamInfo).toHaveBeenCalledTimes(2);
+    expect(getStreamInfo).toHaveBeenLastCalledWith("a", false, "visionos");
+    expect(forced).not.toBe(auto);
+
+    // Each method serves its own cached answer from here on.
+    await mod.resolveStreamInfo("a");
+    await mod.resolveStreamInfo("a", { method: "visionos" });
+    expect(getStreamInfo).toHaveBeenCalledTimes(2);
+
+    // Invalidating drops both: a fresh walk must not be answered by an
+    // entry another method left behind.
+    mod.invalidateStreamInfo("a");
+    await mod.resolveStreamInfo("a", { method: "visionos" });
+    expect(getStreamInfo).toHaveBeenCalledTimes(3);
   });
 
   it("keeps a timed-out request running so a retry gets its answer for free", async () => {

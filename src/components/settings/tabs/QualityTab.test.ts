@@ -92,14 +92,14 @@ describe("QualityTab codec choices", () => {
   it("offers the playback method next to the codec rows", () => {
     render();
     expect(document.body.textContent).toContain("Playback method");
-    expect(document.body.textContent).toContain("Which stream to play first");
+    expect(document.body.textContent).toContain("Which client resolves the video");
     // The first "Auto" select is the playback method; the fallback codec's follows it.
     const button = [...document.body.querySelectorAll("button")].find(
       (item) => item.textContent?.trim() === "Auto",
     );
     act(() => button?.click());
     const options = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    for (const label of ["DASH", "SABR", "HLS", "Direct"]) {
+    for (const label of ["VisionOS", "iOS Producer", "Android VR", "Kids", "SABR", "TV"]) {
       expect(options.some((item) => item.textContent?.includes(label))).toBe(true);
     }
   });

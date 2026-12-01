@@ -2,7 +2,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SETTINGS } from "./settings/schema";
-import { orderSourceModesByMethod, useVideoStream } from "./useVideoStream";
+import { PLAYBACK_METHOD_VALUES, orderSourceModesByMethod, useVideoStream } from "./useVideoStream";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useDownloadsLibraryStore } from "../store/useDownloadsLibraryStore";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
@@ -397,14 +397,17 @@ describe("playback method preference", () => {
     dashManifestUrl: "manifest",
     hlsManifestUrl: "hls-manifest",
     sabr: { available: true, manifestUrl: "sabr-manifest", requiresPoToken: false },
-    variants: [{ id: "v", localUrl: "video", mimeType: 'video/mp4; codecs="avc1.4d401f"', qualityLabel: "720p", isPlayable: true, isDefault: true, hasAudio: true, isVideoOnly: false, deliveryMethod: "progressive" }],
+    variants: [{ id: "v", localUrl: "video", mimeType: 'video/mp4; codecs="avc1.4d401f"', qualityLabel: "720p", height: 720, isPlayable: true, isDefault: true, hasAudio: true, isVideoOnly: false, deliveryMethod: "progressive" }],
     audioTracks: [{ id: "a", label: "Original", localUrl: "audio", mimeType: 'audio/mp4; codecs="mp4a.40.2"', isDefault: true, available: true }],
   };
 
-  async function mountWithMethod(method: string | undefined, info: typeof fullInfo = fullInfo) {
+  async function mountWithMethod(method: string | undefined, info: typeof fullInfo = fullInfo, quality?: string) {
     vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
     useDownloadsLibraryStore.setState({ loaded: true, records: [] });
-    useAppSettingsStore.setState({ values: method === undefined ? {} : { [SETTINGS.PLAYBACK_METHOD]: method } });
+    useAppSettingsStore.setState({ values: {
+      ...(method === undefined ? {} : { [SETTINGS.PLAYBACK_METHOD]: method }),
+      ...(quality === undefined ? {} : { [SETTINGS.DEFAULT_QUALITY_WIFI]: quality }),
+    } });
     usePlayerStore.setState({ currentVideo: { id: "method-video", title: "", channelName: "" }, currentTime: 0 });
     vi.mocked(getStreamInfo).mockReset().mockResolvedValue(info);
     const state = { latest: null as unknown as ReturnType<typeof useVideoStream> };
@@ -414,81 +417,90 @@ describe("playback method preference", () => {
     return { state, root };
   }
 
-  it("moves the preferred mode to the front and keeps the rest as fallback", () => {
+  it("no longer reorders transports: the method is enforced at resolve time", () => {
     const auto = ["dash-native", "direct", "sabr-dash", "hls"] as const;
-    expect(orderSourceModesByMethod([...auto], "hls")).toEqual(["hls", "dash-native", "direct", "sabr-dash"]);
-    expect(orderSourceModesByMethod([...auto], "dash")).toEqual(["dash-native", "sabr-dash", "direct", "hls"]);
-    expect(orderSourceModesByMethod([...auto], "sabr")).toEqual(["sabr-dash", "dash-native", "direct", "hls"]);
-    expect(orderSourceModesByMethod([...auto], "direct")).toEqual(["direct", "dash-native", "sabr-dash", "hls"]);
-    expect(orderSourceModesByMethod([...auto], "auto")).toEqual([...auto]);
+    for (const method of PLAYBACK_METHOD_VALUES) {
+      expect(orderSourceModesByMethod([...auto], method)).toEqual([...auto]);
+    }
   });
 
-  it("starts on the preferred mode and lists the video's modes in Auto order", async () => {
-    const { state, root } = await mountWithMethod("hls");
+  it("a stored transport value falls back to auto", async () => {
+    const { state, root } = await mountWithMethod("dash");
     try {
-      expect(state.latest.sourceMode).toBe("hls");
-      expect(state.latest.hlsManifestUrl).toBe("hls-manifest");
-      expect(state.latest.availableSourceModes).toEqual(["dash-native", "direct", "sabr-dash", "hls"]);
-      expect(state.latest.playbackMethod).toBe("hls");
+      expect(state.latest.playbackMethod).toBe("auto");
+      expect(getStreamInfo).toHaveBeenCalledWith("method-video", false, "auto");
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("falls back to Auto order when the preferred mode is absent", async () => {
-    const { state, root } = await mountWithMethod("sabr", { ...fullInfo, sabr: undefined } as never);
+  it("passes the saved method to the backend", async () => {
+    const { state, root } = await mountWithMethod("visionos");
+    try {
+      expect(state.latest.playbackMethod).toBe("visionos");
+      expect(getStreamInfo).toHaveBeenCalledWith("method-video", false, "visionos");
+      expect(getStreamInfo).toHaveBeenCalledTimes(1);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("starts on direct when the winning client is fast and covers the preferred quality", async () => {
+    const { state, root } = await mountWithMethod("visionos", { ...fullInfo, resolvedClient: "VISIONOS" } as never, "720p");
+    try {
+      expect(state.latest.sourceMode).toBe("direct");
+      expect(state.latest.availableSourceModes).toEqual(["direct", "dash-native", "sabr-dash", "hls"]);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("keeps dash first when direct tops out below the preferred quality", async () => {
+    const { state, root } = await mountWithMethod("visionos", { ...fullInfo, resolvedClient: "VISIONOS" } as never);
     try {
       expect(state.latest.sourceMode).toBe("dash-native");
-      expect(state.latest.availableSourceModes).toEqual(["dash-native", "direct", "hls"]);
+      expect(state.latest.availableSourceModes).toEqual(["dash-native", "direct", "sabr-dash", "hls"]);
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("keeps live constraints: Direct is unavailable, HLS stays first", async () => {
-    const { state, root } = await mountWithMethod("direct", { ...fullInfo, isLive: true });
+  it("keeps dash first for a SABR win", async () => {
+    const { state, root } = await mountWithMethod("sabr", { ...fullInfo, resolvedClient: "MWEB" } as never, "720p");
+    try {
+      expect(state.latest.sourceMode).toBe("dash-native");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("keeps live constraints: HLS stays first", async () => {
+    const { state, root } = await mountWithMethod("visionos", { ...fullInfo, isLive: true });
     try {
       expect(state.latest.sourceMode).toBe("hls");
       expect(state.latest.isLive).toBe(true);
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("walks the fallback in the preferred order after the preferred mode fails", async () => {
-    const { state, root } = await mountWithMethod("dash");
+  it("walks the fallback in Auto order after the first mode fails", async () => {
+    const { state, root } = await mountWithMethod("auto");
     try {
       expect(state.latest.sourceMode).toBe("dash-native");
       await act(async () => state.latest.onRetrySource("media-error"));
-      // DASH covers both DASH transports: native first, SABR second.
-      expect(state.latest.sourceMode).toBe("sabr-dash");
+      expect(state.latest.sourceMode).toBe("direct");
       expect(getStreamInfo).toHaveBeenCalledTimes(1);
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("persists a menu pick and reloads the video at its position on it", async () => {
+  it("persists a menu pick and re-resolves the video at its position on it", async () => {
     const { state, root } = await mountWithMethod("auto");
     try {
       expect(state.latest.sourceMode).toBe("dash-native");
       await act(async () => state.latest.notePlaybackTime(60));
-      await act(async () => state.latest.onSelectSourceMode("hls"));
-      expect(state.latest.sourceMode).toBe("hls");
+      await act(async () => state.latest.onSelectSourceMode("visionos"));
+      expect(state.latest.sourceMode).toBe("dash-native");
       expect(state.latest.resumeTime).toBe(60);
-      expect(getStreamInfo).toHaveBeenCalledTimes(1);
-      expect(useAppSettingsStore.getState().values[SETTINGS.PLAYBACK_METHOD]).toBe("hls");
+      expect(getStreamInfo).toHaveBeenCalledTimes(2);
+      expect(getStreamInfo).toHaveBeenNthCalledWith(2, "method-video", true, "visionos");
+      expect(useAppSettingsStore.getState().values[SETTINGS.PLAYBACK_METHOD]).toBe("visionos");
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("persists an unavailable pick but keeps the Auto order playing", async () => {
-    const { state, root } = await mountWithMethod("auto", { ...fullInfo, sabr: undefined } as never);
-    try {
-      expect(state.latest.sourceMode).toBe("dash-native");
-      await act(async () => state.latest.onSelectSourceMode("sabr"));
-      expect(state.latest.sourceMode).toBe("dash-native");
-      expect(getStreamInfo).toHaveBeenCalledTimes(1);
-      expect(useAppSettingsStore.getState().values[SETTINGS.PLAYBACK_METHOD]).toBe("sabr");
-    } finally { await act(async () => root.unmount()); }
-  });
-
-  it("picking the mode already playing changes nothing", async () => {
+  it("picking the method already in force changes nothing", async () => {
     const { state, root } = await mountWithMethod("auto");
     try {
       await act(async () => state.latest.notePlaybackTime(60));
-      await act(async () => state.latest.onSelectSourceMode("dash"));
+      await act(async () => state.latest.onSelectSourceMode("auto"));
       expect(state.latest.sourceMode).toBe("dash-native");
       expect(state.latest.resumeTime).toBe(0);
       expect(getStreamInfo).toHaveBeenCalledTimes(1);

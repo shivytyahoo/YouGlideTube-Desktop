@@ -78,11 +78,15 @@ fn register_aumid(logo: &Path) -> windows_registry::Result<()> {
 
 /// A single toast card for one new video. `thumbnail` is an optional local image
 /// path (a downloaded video thumbnail) shown as the large banner at the top.
+/// `activation` is the JSON payload the frontend parses on tap
+/// (`{videoId?, postId?, commentId?, entryId?, kind?}`), naming the
+/// notification's target instead of only the video.
 pub struct ToastCard<'a> {
     pub video_id: &'a str,
     pub title: &'a str,
     pub body: &'a str,
     pub thumbnail: Option<&'a Path>,
+    pub activation: String,
 }
 
 /// Shows a native toast attributed to YouGlideTube. Each new video gets its own toast
@@ -102,13 +106,13 @@ pub fn show(app: &AppHandle, card: &ToastCard<'_>) {
         toast = toast.hero(thumbnail, "");
     }
 
-    // Deep link: clicking the toast (while the app is running) plays this video.
-    // We post one toast per video, so the closure can capture the exact id —
-    // no dependency on the toast carrying a launch argument.
+    // Deep link: clicking the toast (while the app is running) opens the
+    // notification's target. The payload carries the target, so the closure
+    // needs no per-toast capture beyond it.
     let app = app.clone();
-    let video_id = card.video_id.to_string();
+    let activation = card.activation.clone();
     toast = toast.on_activated(move |_argument| {
-        activate_video(&app, &video_id);
+        activate_notification(&app, &activation);
         Ok(())
     });
 
@@ -117,8 +121,9 @@ pub fn show(app: &AppHandle, card: &ToastCard<'_>) {
     }
 }
 
-/// Brings the main window forward and asks the frontend to play `video_id`.
-fn activate_video(app: &AppHandle, video_id: &str) {
+/// Brings the main window forward and asks the frontend to open the
+/// notification's target, as its JSON activation payload describes it.
+fn activate_notification(app: &AppHandle, payload: &str) {
     use tauri::Emitter;
 
     if let Some(window) = app.get_webview_window("main") {
@@ -129,7 +134,7 @@ fn activate_video(app: &AppHandle, video_id: &str) {
     if let Err(error) = app.emit_to(
         "main",
         crate::services::notification_service::ACTIVATE_NOTIFICATION_EVENT,
-        video_id,
+        payload,
     ) {
         tracing::warn!(%error, "Failed to emit notification activation event");
     }

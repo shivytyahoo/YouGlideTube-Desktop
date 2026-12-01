@@ -261,6 +261,7 @@ export const SETTINGS = {
   HIDE_UNPLAYABLE_SUBSCRIPTIONS: "hide_unplayable_subscriptions",
   NOTIFICATIONS_ENABLED: "notifications_enabled",
   NOTIF_NEW_VIDEOS_ENABLED: "notif_new_videos_enabled",
+  NOTIF_COMMENT_INTERACTIONS_ENABLED: "notif_comment_interactions_enabled",
   NOTIF_SHORTS_ENABLED: "notif_shorts_enabled",
   NOTIFICATION_CHECK_INTERVAL: "notif_check_interval_minutes",
   BEDTIME_REMINDER: "bedtime_reminder",
@@ -684,6 +685,8 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.HIDE_UNPLAYABLE_SUBSCRIPTIONS, "content", false, "wired"),
   bool(SETTINGS.NOTIFICATIONS_ENABLED, "content", true, "wired"),
   bool(SETTINGS.NOTIF_NEW_VIDEOS_ENABLED, "content", true, "wired"),
+  // Off by default: the user turns comment notifications on deliberately.
+  bool(SETTINGS.NOTIF_COMMENT_INTERACTIONS_ENABLED, "content", false, "wired"),
   bool(SETTINGS.NOTIF_SHORTS_ENABLED, "content", true, "wired"),
   str(SETTINGS.NOTIFICATION_CHECK_INTERVAL, "content", "360", "wired", ["15", "30", "60", "120", "180", "360", "720", "1440"]),
   bool(SETTINGS.BEDTIME_REMINDER, "content", false, "wired"),
@@ -713,7 +716,7 @@ export const SETTING_DEFINITIONS = [
   num(SETTINGS.SEARCH_HISTORY_RETENTION_DAYS, "content", 90, "wired", 1, 3650),
 
   str(SETTINGS.DEFAULT_QUALITY_WIFI, "quality", "1080p", "wired", QUALITY_VALUES),
-  str(SETTINGS.PLAYBACK_METHOD, "quality", "auto", "wired", ["auto", "dash", "sabr", "hls", "direct"]),
+  str(SETTINGS.PLAYBACK_METHOD, "quality", "auto", "wired", ["auto", "visionos", "ios_producer", "android_vr", "kids", "sabr", "tv"]),
   str(SETTINGS.FALLBACK_VIDEO_CODEC, "quality", "Auto", "wired", ["Auto", "H.264", "VP9", "AV1"]),
   bool(SETTINGS.GROUPED_QUALITY_SELECTOR, "quality", false, "wired"),
   str(SETTINGS.FEED_PREVIEW_QUALITY, "quality", "auto", "wired", ["auto", "low", "high"]),

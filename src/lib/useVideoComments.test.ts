@@ -11,6 +11,7 @@ const getPostComments = vi.fn();
 const createComment = vi.fn();
 const createCommentReply = vi.fn();
 const deleteCommentApi = vi.fn();
+const updateCommentApi = vi.fn();
 const likeCommentApi = vi.fn();
 
 vi.mock("./api/youtube", async (importOriginal) => ({
@@ -20,6 +21,7 @@ vi.mock("./api/youtube", async (importOriginal) => ({
   createComment: (...args: unknown[]) => createComment(...args),
   createCommentReply: (...args: unknown[]) => createCommentReply(...args),
   deleteComment: (...args: unknown[]) => deleteCommentApi(...args),
+  updateComment: (...args: unknown[]) => updateCommentApi(...args),
   likeComment: (...args: unknown[]) => likeCommentApi(...args),
 }));
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   createComment.mockResolvedValue(true);
   createCommentReply.mockResolvedValue(null);
   deleteCommentApi.mockResolvedValue(true);
+  updateCommentApi.mockResolvedValue(true);
   likeCommentApi.mockResolvedValue(undefined);
   root = createRoot(document.createElement("div"));
 });
@@ -357,6 +360,70 @@ describe("useVideoComments replies and deletes", () => {
     expect(latest.comments.map((comment) => comment.id)).toEqual(["c1"]);
     // The caller shows the real reason, not only a static string.
     expect(latest.deleteError).toEqual({ id: "c1", message: "nope" });
+  });
+
+  it("saves an edited own comment and shows the new text at once", async () => {
+    getComments.mockResolvedValue(
+      page({
+        comments: [
+          {
+            id: "c1",
+            author: "Me",
+            authorThumbnail: null,
+            text: "before",
+            publishedText: "1 hour ago",
+            likeCount: 0,
+            replyCount: 0,
+            isOwn: true,
+            editParams: "EDIT_TOKEN",
+            editPath: "comment/update_comment",
+            editText: "before",
+          },
+        ],
+      }),
+    );
+    await renderHarness();
+    let saved = false;
+    await act(async () => {
+      saved = await latest.updateComment("c1", "after");
+    });
+    expect(saved).toBe(true);
+    expect(updateCommentApi).toHaveBeenCalledWith(
+      "EDIT_TOKEN",
+      "comment/update_comment",
+      false,
+      "after",
+    );
+    expect(latest.comments[0]?.text).toBe("after");
+  });
+
+  it("keeps the old text when the edit fails", async () => {
+    getComments.mockResolvedValue(
+      page({
+        comments: [
+          {
+            id: "c1",
+            author: "Me",
+            authorThumbnail: null,
+            text: "before",
+            publishedText: "1 hour ago",
+            likeCount: 0,
+            replyCount: 0,
+            isOwn: true,
+            editParams: "EDIT_TOKEN",
+            editPath: "comment/update_comment",
+          },
+        ],
+      }),
+    );
+    updateCommentApi.mockResolvedValueOnce(false);
+    await renderHarness();
+    let saved = true;
+    await act(async () => {
+      saved = await latest.updateComment("c1", "after");
+    });
+    expect(saved).toBe(false);
+    expect(latest.comments[0]?.text).toBe("before");
   });
 });
 

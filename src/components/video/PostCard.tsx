@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { MessageSquare, Share2, ThumbsUp, X } from "lucide-react";
 import { getString } from "../../lib/i18n/index";
@@ -9,6 +9,7 @@ import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { youtubePostUrl } from "../../lib/youtubeUrl";
 import { shareLink } from "../../lib/clipboard";
 import { useUiStore } from "../../store/useUiStore";
+import { usePlayerStore } from "../../store/usePlayerStore";
 import { CommentsSection } from "../watch/CommentsSection";
 import { LinkedText } from "../watch/LinkedText";
 import { PostAttachment } from "./PostAttachment";
@@ -23,6 +24,17 @@ interface PostCardProps {
 export function PostCard({ post }: PostCardProps) {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
+  // A notification tap asked for a comment on this post: open its comments
+  // on that comment once the card is on screen.
+  const pendingPostComments = usePlayerStore((s) => s.pendingPostComments);
+  const consumePendingPostComments = usePlayerStore((s) => s.consumePendingPostComments);
+  const [targetCommentId, setTargetCommentId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingPostComments || pendingPostComments.postId !== post.id) return;
+    setCommentsOpen(true);
+    setTargetCommentId(pendingPostComments.commentId);
+    consumePendingPostComments();
+  }, [pendingPostComments, post.id, consumePendingPostComments]);
   /** The optimistic vote, until the server confirms it; null means the server state stands. */
   const [likeOverride, setLikeOverride] = useState<{ liked: boolean; countText: string | null } | null>(null);
   const showToast = useUiStore((state) => state.showToast);
@@ -174,6 +186,7 @@ export function PostCard({ post }: PostCardProps) {
                 hideHeader
                 postId={post.id}
                 postCommentParams={post.commentEndpointParams}
+                targetCommentId={targetCommentId}
               />
             </div>
           </div>

@@ -469,7 +469,7 @@ pub fn link_resolver(youtube_service: YoutubeService) -> LinkResolver {
     Arc::new(move |video_id: String| {
         let youtube_service = youtube_service.clone();
         Box::pin(async move {
-            let info = youtube_service.get_stream_info(&video_id, true).await;
+            let info = youtube_service.get_stream_info(&video_id, true, None).await;
             info.ok().map(|info| stream_links(&info))
         })
     })
@@ -480,6 +480,7 @@ pub fn link_resolver(youtube_service: YoutubeService) -> LinkResolver {
 pub async fn get_stream_info(
     video_id: String,
     refresh: Option<bool>,
+    method: Option<String>,
     youtube_service: State<'_, YoutubeService>,
     streaming_manager: State<'_, StreamingManager>,
     pool: State<'_, sqlx::SqlitePool>,
@@ -488,7 +489,10 @@ pub async fn get_stream_info(
 
     let refresh = refresh.unwrap_or(false);
     // Feeds stop offering a video refused for good, and offer it again once it plays.
-    let mut stream_info = match youtube_service.get_stream_info(&video_id, refresh).await {
+    let mut stream_info = match youtube_service
+        .get_stream_info(&video_id, refresh, method.as_deref())
+        .await
+    {
         Ok(info) => {
             let _ = crate::db::unplayable_videos::clear(&pool, &video_id).await;
             info
@@ -835,6 +839,22 @@ pub async fn get_post_comments(
         .map_err(ErrorResponse::from)
 }
 
+/// The author channel of a community post, from its `FEpost_detail` page:
+/// `None` when the page carries no identifiable author. A notification tap
+/// on a post interaction resolves the channel this way before navigating.
+#[tauri::command]
+pub async fn post_author_channel_id(
+    post_id: String,
+    youtube_service: State<'_, YoutubeService>,
+) -> Result<Option<String>, ErrorResponse> {
+    validate_browse_id(&post_id).map_err(ErrorResponse::from)?;
+
+    youtube_service
+        .post_author_channel_id(&post_id)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
 /// Posts a top-level comment on a video, with the create box token the
 /// comments page carried. Signed in only.
 #[tauri::command]
@@ -879,6 +899,28 @@ pub async fn delete_comment(
 ) -> Result<bool, ErrorResponse> {
     youtube_service
         .delete_comment(&delete_action)
+        .await
+        .map_err(ErrorResponse::from)?;
+    Ok(true)
+}
+
+/// Saves an edited own comment, with the update params and path its menu
+/// carried. Signed in only.
+#[tauri::command]
+pub async fn update_comment(
+    youtube_service: State<'_, YoutubeService>,
+    update_params: String,
+    update_path: Option<String>,
+    is_reply: bool,
+    comment_text: String,
+) -> Result<bool, ErrorResponse> {
+    youtube_service
+        .update_comment(
+            &update_params,
+            update_path.as_deref(),
+            is_reply,
+            &comment_text,
+        )
         .await
         .map_err(ErrorResponse::from)?;
     Ok(true)

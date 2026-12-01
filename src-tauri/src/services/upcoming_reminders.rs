@@ -9,7 +9,7 @@ use tauri::AppHandle;
 
 use crate::db;
 use crate::errors::{AppError, AppResult};
-use crate::services::notification_service::{PendingNotification, deliver};
+use crate::services::notification_service::{MAX_NATIVE_TOASTS, PendingNotification, deliver};
 
 const KEY_REMINDERS: &str = "upcoming_video_reminders";
 const KEY_NOTIFY_REMINDERS: &str = "notif_reminders_enabled";
@@ -95,9 +95,19 @@ async fn deliver_due(app: &AppHandle, pool: &sqlx::SqlitePool) -> AppResult<()> 
             thumbnail_url: reminder.thumbnail_url,
             published_text: None,
             kind: KIND_UPCOMING,
+            entry_id: None,
+            actor_name: None,
+            message: None,
+            target_video_id: None,
+            target_post_id: None,
+            target_comment_id: None,
+            target_channel_id: None,
+            actor_avatar_url: None,
         })
         .collect();
-    deliver(app, pool, &pending).await.map(|_| ())
+    deliver(app, pool, &pending, Some(MAX_NATIVE_TOASTS))
+        .await
+        .map(|_| ())
 }
 
 /// Reminders fall due at their own time, far more often than the subscription poll runs.

@@ -373,7 +373,6 @@ export function PlayerCore({ videoId, videoDetails, onEnded }: PlayerCoreProps) 
       onRetrySource={stream.onRetrySource}
       onSelectQuality={stream.onSelectQuality}
       onSelectSourceMode={stream.onSelectSourceMode}
-      availableSourceModes={stream.availableSourceModes}
       playbackMethod={stream.playbackMethod}
       onTimeUpdate={handleTimeUpdate}
       onEnded={handleEnded}

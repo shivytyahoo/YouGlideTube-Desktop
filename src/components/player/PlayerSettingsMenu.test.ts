@@ -74,7 +74,7 @@ describe("player settings menu", () => {
     expect(rows[methodIndex]?.textContent).toContain(getString("settings_playback_method_auto"));
   });
 
-  it("lists the video's methods and reports the pick", () => {
+  it("lists every method and reports the pick", () => {
     const onSelectSourceMode = vi.fn();
     act(() =>
       root.render(
@@ -86,8 +86,7 @@ describe("player settings menu", () => {
           qualities: [],
           selectedQualityId: "auto",
           isDashPlayback: false,
-          availableSourceModes: ["dash-native", "sabr-dash", "hls", "direct"],
-          playbackMethod: "dash",
+          playbackMethod: "visionos",
           onSelectSourceMode,
           captions: [],
           selectedCaptionId: "off",
@@ -102,7 +101,7 @@ describe("player settings menu", () => {
       ),
     );
     const text = host.textContent ?? "";
-    for (const label of ["Auto", "DASH", "SABR", "HLS", "Direct"]) expect(text).toContain(label);
+    for (const label of ["Auto", "VisionOS", "iOS Producer", "Android VR", "Kids", "SABR", "TV"]) expect(text).toContain(label);
     const sabr = [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "SABR");
     act(() => sabr?.click());
     expect(onSelectSourceMode).toHaveBeenCalledWith("sabr");

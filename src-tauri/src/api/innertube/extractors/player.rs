@@ -85,6 +85,40 @@ const PLAYER_CLIENT_LADDER: &[&clients::YouTubeClient] = &[
     &clients::ANDROID,
 ];
 
+/// The clients one forced playback method tries, and nothing else. A forced
+/// method never walks the ladder: it asks only its own clients, in this
+/// order, and reports the refusal when none of them plays the video.
+///
+/// `ANDROID_VR` is the 1.61.48 build, so the VR list is the gated set newest
+/// first: 1.65.10, 1.61.48, no-auth, 1.43.32. `MOBILE` needs no entry of its
+/// own: it is the same identity as `ANDROID` (client 3, 21.03.38), which
+/// already closes the ladder as the last resort.
+const FORCED_VISIONOS: &[&clients::YouTubeClient] = &[&clients::VISIONOS];
+const FORCED_IOS_PRODUCER: &[&clients::YouTubeClient] = &[&clients::IOS_PRODUCER];
+const FORCED_ANDROID_VR: &[&clients::YouTubeClient] = &[
+    &clients::ANDROID_VR_1_65_10,
+    &clients::ANDROID_VR_1_61_48,
+    &clients::ANDROID_VR_NO_AUTH,
+    &clients::ANDROID_VR_1_43_32,
+];
+const FORCED_KIDS: &[&clients::YouTubeClient] = &[&clients::ANDROID_KIDS];
+const FORCED_SABR: &[&clients::YouTubeClient] = &[&clients::MWEB, &clients::WEB];
+const FORCED_TV: &[&clients::YouTubeClient] = &[&clients::TV_TIZEN];
+
+/// The clients a forced method name asks, or `None` for Auto and anything
+/// unrecognised: both walk the full ladder.
+fn forced_method_clients(method: &str) -> Option<&'static [&'static clients::YouTubeClient]> {
+    match method {
+        "visionos" => Some(FORCED_VISIONOS),
+        "ios_producer" => Some(FORCED_IOS_PRODUCER),
+        "android_vr" => Some(FORCED_ANDROID_VR),
+        "kids" => Some(FORCED_KIDS),
+        "sabr" => Some(FORCED_SABR),
+        "tv" => Some(FORCED_TV),
+        _ => None,
+    }
+}
+
 /// The order to ask `ladder`'s clients in: demoted clients last. With VISIONOS demoted the
 /// visitor is walled, and the web clients' SABR sessions stop at the same minute, so `TV_TIZEN`,
 /// the measured way past that wall, goes first (the Android app #921).
@@ -258,6 +292,78 @@ mod unplayable_race_tests {
         let remaining = [&clients::MWEB, &clients::WEB, &clients::TV_TIZEN];
         assert!(race_participants(&remaining, |name| matches!(name, "MWEB" | "WEB")).is_none());
         assert!(race_participants(&remaining, |name| name == "TVHTML5").is_none());
+    }
+}
+
+#[cfg(test)]
+mod forced_method_tests {
+    use super::*;
+
+    fn client_names(clients: &[&clients::YouTubeClient]) -> Vec<&'static str> {
+        clients.iter().map(|client| client.name).collect()
+    }
+
+    #[test]
+    fn every_method_maps_to_its_clients_and_nothing_else() {
+        assert_eq!(
+            client_names(forced_method_clients("visionos").expect("visionos maps")),
+            ["VISIONOS"]
+        );
+        assert_eq!(
+            client_names(forced_method_clients("ios_producer").expect("ios_producer maps")),
+            ["IOS_PRODUCER"]
+        );
+        assert_eq!(
+            client_names(forced_method_clients("kids").expect("kids maps")),
+            ["ANDROID_KIDS"]
+        );
+        assert_eq!(
+            client_names(forced_method_clients("sabr").expect("sabr maps")),
+            ["MWEB", "WEB"]
+        );
+        assert_eq!(
+            client_names(forced_method_clients("tv").expect("tv maps")),
+            ["TVHTML5"]
+        );
+    }
+
+    #[test]
+    fn android_vr_lists_the_gated_builds_newest_first() {
+        let clients = forced_method_clients("android_vr").expect("android_vr maps");
+        assert_eq!(
+            clients
+                .iter()
+                .map(|client| client.version)
+                .collect::<Vec<_>>(),
+            ["1.65.10", "1.61.48", "1.61.48", "1.43.32"]
+        );
+        // The two 1.61.48 entries are different requests: the no-auth build
+        // sends the Oculus-prefixed device string.
+        assert_ne!(clients[1].user_agent, clients[2].user_agent);
+        // The named 1.61.48 entry is the base VR build, not a second copy.
+        assert_eq!(
+            clients::ANDROID_VR_1_61_48.user_agent,
+            clients::ANDROID_VR.user_agent
+        );
+    }
+
+    #[test]
+    fn auto_and_unknown_methods_walk_the_ladder() {
+        assert!(forced_method_clients("auto").is_none());
+        assert!(forced_method_clients("").is_none());
+        assert!(forced_method_clients("dash").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_empty_forced_list_resolves_nothing() {
+        let client = InnertubeClient::new();
+        let mut restriction = None;
+        assert!(
+            client
+                .try_forced_method("dQw4w9WgXcQ", &[], None, &mut restriction)
+                .await
+                .is_none()
+        );
     }
 }
 
@@ -1758,7 +1864,12 @@ impl InnertubeClient {
         video_id: &str,
         deferred_restriction: &mut Option<AppError>,
         refresh: bool,
+        forced_method: Option<&str>,
     ) -> Option<PlayerAttempt> {
+        // A forced method is its own walk, not a walk over the cached ladder
+        // answer: a cached Auto response must never stand in for it, and a
+        // forced answer is never cached for the next Auto resolve.
+        let forced = forced_method.and_then(forced_method_clients);
         static FLIGHTS: OnceLock<PlayerFlights<(Option<PlayerAttempt>, Option<LadderReport>)>> =
             OnceLock::new();
         // A refresh replaces URLs that already failed, so it must never be
@@ -1768,6 +1879,10 @@ impl InnertubeClient {
         } else {
             video_id.to_string()
         };
+        let flight_key = match forced {
+            Some(_) => format!("forced:{}:{flight_key}", forced_method.unwrap_or_default()),
+            None => flight_key,
+        };
         let flight = FLIGHTS
             .get_or_init(PlayerFlights::default)
             .for_video(&flight_key);
@@ -1775,31 +1890,46 @@ impl InnertubeClient {
             .get_or_init(|| async {
                 if refresh {
                     invalidate_player_response(video_id);
-                } else if let Some(cached) = cached_player_attempt(video_id) {
-                    debug!(
-                        video_id,
-                        client = cached.client.name,
-                        "Reusing cached player response"
-                    );
-                    return (Some(cached), None);
+                } else if forced.is_none() {
+                    if let Some(cached) = cached_player_attempt(video_id) {
+                        debug!(
+                            video_id,
+                            client = cached.client.name,
+                            "Reusing cached player response"
+                        );
+                        return (Some(cached), None);
+                    }
                 }
                 self.renew_walled_identity().await;
                 let visitor_data = self.fetch_visitor_data().await;
                 let mut restriction = None;
-                let attempt = self
-                    .try_player_ladder(
-                        video_id,
-                        PLAYER_CLIENT_LADDER,
-                        visitor_data,
-                        &mut restriction,
-                    )
-                    .await;
+                let attempt = match forced {
+                    Some(clients) => {
+                        self.try_forced_method(video_id, clients, visitor_data, &mut restriction)
+                            .await
+                    }
+                    None => {
+                        self.try_player_ladder(
+                            video_id,
+                            PLAYER_CLIENT_LADDER,
+                            visitor_data,
+                            &mut restriction,
+                        )
+                        .await
+                    }
+                };
+                // A forced win stands as it is: the SABR upgrade would ask
+                // clients the method did not pick.
                 let attempt = match attempt {
-                    Some(direct) => Some(self.upgrade_to_sabr(video_id, direct).await),
-                    None => None,
+                    Some(direct) if forced.is_none() => {
+                        Some(self.upgrade_to_sabr(video_id, direct).await)
+                    }
+                    attempt => attempt,
                 };
                 if let Some(attempt) = attempt.as_ref() {
-                    store_player_attempt(video_id, attempt);
+                    if forced.is_none() {
+                        store_player_attempt(video_id, attempt);
+                    }
                 }
                 (attempt, restriction)
             })
@@ -1960,6 +2090,73 @@ impl InnertubeClient {
                             !std::ptr::eq(*candidate, tizen)
                                 && !web.iter().any(|raced| std::ptr::eq(*candidate, *raced))
                         });
+                    }
+                }
+                ClientOutcome::Unusable => {}
+            }
+        }
+        None
+    }
+
+    /// Try only `clients`, in order, for a forced playback method. No other
+    /// client is asked, and a win is never upgraded to SABR: the user picked
+    /// this client, so the answer stands as it is.
+    ///
+    /// The first bot wall gets the same one retry under a freshly issued
+    /// visitor identity as the ladder walk, retried on the same client — a
+    /// stale visitor walls every client alike, so walking on with it only
+    /// spends the forced list. A content-level refusal (region, privacy,
+    /// membership, age, removal) ends the walk at once. Live broadcasts are
+    /// the one exception to "only this client": the caller still runs the
+    /// live-manifest branch when the forced answer carries no manifest.
+    async fn try_forced_method(
+        &self,
+        video_id: &str,
+        clients: &[&'static clients::YouTubeClient],
+        visitor_data: Option<String>,
+        deferred_restriction: &mut Option<LadderReport>,
+    ) -> Option<PlayerAttempt> {
+        let mut visitor_data = visitor_data;
+        let mut identity_refreshed = false;
+        let mut fresh_identity_walled = false;
+        for client in clients {
+            let mut outcome = self
+                .attempt_client(video_id, client, visitor_data.as_deref())
+                .await;
+            if !identity_refreshed
+                && matches!(&outcome, ClientOutcome::Refused(refusal) if is_bot_wall(&refusal.playability))
+            {
+                identity_refreshed = true;
+                if let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await {
+                    info!(video_id = %video_id, client = client.name, "Bot wall; retrying forced client under a fresh visitor identity");
+                    visitor_data = Some(fresh);
+                    outcome = self
+                        .attempt_client(video_id, client, visitor_data.as_deref())
+                        .await;
+                    fresh_identity_walled = matches!(
+                        &outcome,
+                        ClientOutcome::Refused(refusal) if is_bot_wall(&refusal.playability)
+                    );
+                }
+            }
+
+            match outcome {
+                ClientOutcome::Won(attempt) => {
+                    info!(video_id = %video_id, client = client.name, version = client.version, "Forced playback method resolved");
+                    return Some(attempt);
+                }
+                ClientOutcome::Refused(refusal) => {
+                    warn!(
+                        video_id = %video_id,
+                        client = client.name,
+                        version = client.version,
+                        reason = %map_playability_error(&refusal.playability),
+                        "Forced client refused, trying the next one"
+                    );
+                    let ends = ends_the_ladder(&refusal);
+                    record_refusal(&mut *deferred_restriction, refusal, fresh_identity_walled);
+                    if ends {
+                        return None;
                     }
                 }
                 ClientOutcome::Unusable => {}
@@ -2330,7 +2527,7 @@ impl InnertubeClient {
 
         let mut deferred_restriction: Option<AppError> = None;
         let attempt = self
-            .resolve_player_attempt(video_id_trimmed, &mut deferred_restriction, false)
+            .resolve_player_attempt(video_id_trimmed, &mut deferred_restriction, false, None)
             .await;
 
         let res = match attempt {
@@ -2459,7 +2656,12 @@ impl InnertubeClient {
         Ok(watch_next::related_page(&next))
     }
 
-    pub async fn get_stream_info(&self, video_id: &str, refresh: bool) -> AppResult<StreamInfo> {
+    pub async fn get_stream_info(
+        &self,
+        video_id: &str,
+        refresh: bool,
+        forced_method: Option<&str>,
+    ) -> AppResult<StreamInfo> {
         let video_id_trimmed = video_id.trim();
         if video_id_trimmed.is_empty() {
             return Err(AppError::Validation("Video ID cannot be empty".into()));
@@ -2467,10 +2669,16 @@ impl InnertubeClient {
 
         let _priority = playback_priority().start_stream();
 
-        // Walk the client ladder; the first playable response wins.
+        // Walk the client ladder; the first playable response wins. A forced
+        // method asks only its own clients instead (see `try_forced_method`).
         let mut deferred_restriction: Option<AppError> = None;
         let attempt = self
-            .resolve_player_attempt(video_id_trimmed, &mut deferred_restriction, refresh)
+            .resolve_player_attempt(
+                video_id_trimmed,
+                &mut deferred_restriction,
+                refresh,
+                forced_method,
+            )
             .await;
         let visitor_data_for_sabr = attempt
             .as_ref()
@@ -2479,6 +2687,9 @@ impl InnertubeClient {
         let winning_client = attempt
             .as_ref()
             .map_or(&clients::VISIONOS, |attempt| attempt.client);
+        let resolved_client = attempt
+            .as_ref()
+            .map(|attempt| attempt.client.name.to_string());
         let po_token_used = attempt
             .as_ref()
             .and_then(|attempt| attempt.po_token.clone());
@@ -2656,6 +2867,7 @@ impl InnertubeClient {
             hls_manifest_url,
             dash_manifest_url,
             is_live,
+            resolved_client,
             loudness_db: stream_loudness_db(&res, streaming_data),
             storyboard: super::storyboard::parse_storyboard(&res, duration_seconds),
             projection: stream_projection(streaming_data),
@@ -3271,7 +3483,7 @@ mod ladder_live {
     async fn ladder_live_cold_start_resolves() {
         let client = fresh_client();
         let info = client
-            .get_stream_info(&video_id(), false)
+            .get_stream_info(&video_id(), false, None)
             .await
             .expect("a cold start must resolve");
         println!(

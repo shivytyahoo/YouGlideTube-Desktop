@@ -301,6 +301,11 @@ pub const ANDROID_VR: YouTubeClient = YouTubeClient {
     remote_signed: false,
 };
 
+/// The 1.61.48 VR build. [`ANDROID_VR`] already is that build — same name,
+/// version and User-Agent — so this alias only spells it out for the forced
+/// client list, where the builds are named by version.
+pub const ANDROID_VR_1_61_48: YouTubeClient = ANDROID_VR;
+
 /// Newest VR build, leading the gated fallbacks the way it does on Android:
 /// it still answers some videos the 1.61.48 build is bot-walled on.
 pub const ANDROID_VR_1_65_10: YouTubeClient = YouTubeClient {
@@ -358,6 +363,33 @@ pub const ANDROID_MUSIC: YouTubeClient = YouTubeClient {
     // metadata, so the anonymous request is the right one.
     login_supported: false,
     ..ANDROID
+};
+
+/// The YouTube Kids app, asked anonymously. Serves only kids-eligible videos
+/// (anything else answers "This video is unavailable") and no SABR session,
+/// but its adaptive formats all carry direct URLs — measured against a kids
+/// video, 22 formats with direct URLs, heights to 1080p, none ciphered — so
+/// it reuses the direct-URL path with no new machinery. No signature
+/// timestamp: the probe that returned those formats sent none.
+pub const ANDROID_KIDS: YouTubeClient = YouTubeClient {
+    name: "ANDROID_KIDS",
+    version: "8.35.0",
+    client_id: "8",
+    user_agent: "com.google.android.apps.youtube.kids/8.35.0 (Linux; U; Android 14) gzip",
+    os_name: Some("Android"),
+    os_version: Some("14"),
+    device_make: Some("Google"),
+    device_model: Some("Pixel 6 Pro"),
+    android_sdk_version: Some("34"),
+    use_signature_timestamp: false,
+    is_embedded: false,
+    use_web_po_tokens: false,
+    login_supported: false,
+    attestation: AttestationPlatform::DroidGuard,
+    platform: None,
+    original_url: None,
+    send_ua_in_context: false,
+    remote_signed: false,
 };
 
 pub const ANDROID_CREATOR: YouTubeClient = YouTubeClient {
@@ -516,6 +548,7 @@ const ALL: &[YouTubeClient] = &[
     IOS_PRODUCER,
     ANDROID_VR,
     ANDROID,
+    ANDROID_KIDS,
     ANDROID_CREATOR,
     IOS,
     IPADOS,

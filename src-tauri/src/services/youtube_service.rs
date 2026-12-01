@@ -44,6 +44,27 @@ impl YoutubeService {
         self.extractor.browse_home_feed(continuation, params).await
     }
 
+    /// One page of the account's notifications inbox (`FEnotifications`):
+    /// the replies and likes to the user's own comments. Signed in only.
+    pub async fn browse_notifications(
+        &self,
+    ) -> AppResult<crate::api::innertube::extractors::notifications_inbox::NotificationsInboxPage>
+    {
+        self.extractor.browse_notifications().await
+    }
+
+    /// Whether the account session exists, for the signed-in-only checks.
+    #[must_use]
+    pub fn is_signed_in(&self) -> bool {
+        self.extractor.is_signed_in()
+    }
+
+    /// The author channel of a community post, from its `FEpost_detail`
+    /// page: `None` when the page carries no identifiable author.
+    pub async fn post_author_channel_id(&self, post_id: &str) -> AppResult<Option<String>> {
+        self.extractor.post_author_channel_id(post_id).await
+    }
+
     pub async fn get_video_details(&self, video_id: &str) -> AppResult<VideoDetails> {
         self.extractor.get_video_details(video_id).await
     }
@@ -83,8 +104,15 @@ impl YoutubeService {
         self.extractor.get_more_related_videos(continuation).await
     }
 
-    pub async fn get_stream_info(&self, video_id: &str, refresh: bool) -> AppResult<StreamInfo> {
-        self.extractor.get_stream_info(video_id, refresh).await
+    pub async fn get_stream_info(
+        &self,
+        video_id: &str,
+        refresh: bool,
+        forced_method: Option<&str>,
+    ) -> AppResult<StreamInfo> {
+        self.extractor
+            .get_stream_info(video_id, refresh, forced_method)
+            .await
     }
 
     pub async fn get_channel_page(&self, channel_id: &str) -> AppResult<ChannelPage> {

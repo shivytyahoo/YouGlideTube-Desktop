@@ -14,6 +14,7 @@ import { useFeedVisibilityFilter } from "../lib/useWatchedFilter";
 import { useGridStyle } from "../lib/useGridColumns";
 import {
   ALL_CHIP,
+  DISCOVER_CHIP,
   LIVE_CHIP,
   MIXES_CHIP,
   NEW_TO_YOU_CHIP,
@@ -24,6 +25,7 @@ import {
   visibleHomeMixes,
   visibleChipKeys,
 } from "../lib/useHomeChips";
+import { guestGreetingPart } from "../lib/guestGreeting";
 import { homeOriginLabel, homeReasonLine } from "../lib/homeOrigin";
 import { HOME_RESELECTED_EVENT, homeReselectAction } from "../lib/homeReselect";
 import { usePullToRefresh } from "../lib/usePullToRefresh";
@@ -47,6 +49,13 @@ interface HomeProps {
   onPlay: (video: VideoSummary) => void;
   onAddToQueue: (video: VideoSummary) => void;
 }
+
+const GREETING_KEY = {
+  morning: "home_greeting_morning",
+  afternoon: "home_greeting_afternoon",
+  evening: "home_greeting_evening",
+  night: "home_greeting_night",
+} as const;
 
 /** Home: the backend builds the feed (services/home_feed); this page lays it out. */
 export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
@@ -91,8 +100,21 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
       [LIVE_CHIP, getString("home_chip_live")],
       [WATCHED_CHIP, getString("home_chip_watched")],
     ]);
-    return visibleChipKeys(chips.chips, chips.selected).map((key) => ({ key, label: labels.get(key) ?? key }));
-  }, [chips.chips, chips.selected]);
+    const options = visibleChipKeys(chips.chips, chips.selected).map((key) => ({ key, label: labels.get(key) ?? key }));
+    // Guests get Discover at the end of the row; it opens Explore.
+    if (signedIn === false) options.push({ key: DISCOVER_CHIP, label: getString("home_chip_discover") });
+    return options;
+  }, [chips.chips, chips.selected, signedIn]);
+  const handleSelectChip = useCallback(
+    (key: string) => {
+      if (key === DISCOVER_CHIP) {
+        navigate("/explore");
+        return;
+      }
+      chips.select(key);
+    },
+    [chips.select, navigate],
+  );
   // The Watched chip exists to show what was watched, whatever "Hide watched videos" says.
   const chipHidden = chips.selected === WATCHED_CHIP ? isHiddenFromRewatch : isHidden;
   const chipVideos = useMemo(
@@ -300,8 +322,16 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   return (
     <div className="flex-1 space-y-6 px-8 py-6">
       <PullToRefreshIndicator pullPx={pullToRefresh.pullPx} refreshing={pullToRefresh.refreshing} />
+      {homeFeedEnabled && signedIn === false && (
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-chrome-neutral-100">
+            {getString(GREETING_KEY[guestGreetingPart(new Date().getHours())])}
+          </h1>
+          <p className="mt-1 text-sm text-chrome-neutral-400">{getString("home_greeting_new_for_you")}</p>
+        </div>
+      )}
       {homeFeedEnabled && (
-        <HomeChipRow chips={chipOptions} selected={chips.selected} onSelect={chips.select} />
+        <HomeChipRow chips={chipOptions} selected={chips.selected} onSelect={handleSelectChip} />
       )}
       {body}
     </div>

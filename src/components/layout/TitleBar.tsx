@@ -22,7 +22,7 @@ export function TitleBar() {
 
   return (
     <>
-      <div className="relative z-[100] flex h-[var(--app-titlebar-height)] shrink-0 select-none items-center border-b border-outline-variant/60 bg-background">
+      <div className="title-bar relative z-[100] flex h-[var(--app-titlebar-height)] shrink-0 select-none items-center border-b border-outline-variant/60 bg-background">
         <div data-tauri-drag-region className="absolute inset-0" />
 
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-40">

@@ -64,12 +64,27 @@ export function notificationKindLabel(kind: string): string | null {
       return getString("notifications_kind_upcoming");
     case "NEW_SHORT":
       return getString("notifications_kind_short");
+    case "VIDEO_REPLY":
+      return getString("notifications_kind_video_reply");
+    case "VIDEO_LIKE":
+      return getString("notifications_kind_video_like");
+    case "POST_REPLY":
+      return getString("notifications_kind_post_reply");
+    case "POST_LIKE":
+      return getString("notifications_kind_post_like");
     default:
       return null;
   }
 }
 
-/** Where opening it goes: a Short to the Shorts player unless that's off, anything else to the video. */
-export function notificationRoute(notification: Pick<NotificationRecord, "kind" | "videoId">): string {
+/** Where opening it goes: a Short to the Shorts player unless that's off, a video comment
+ * interaction to the video, anything else to the video. A post interaction needs its
+ * owner's channel, resolved at tap time; null until then, and the caller stays put. */
+export function notificationRoute(
+  notification: Pick<NotificationRecord, "kind" | "videoId" | "targetChannelId">,
+): string | null {
+  if (notification.kind === "POST_REPLY" || notification.kind === "POST_LIKE") {
+    return notification.targetChannelId ? `/channel/${notification.targetChannelId}` : null;
+  }
   return notification.kind === "NEW_SHORT" && !shortsPlayerDisabledNow() ? `/shorts/${notification.videoId}` : `/watch/${notification.videoId}`;
 }

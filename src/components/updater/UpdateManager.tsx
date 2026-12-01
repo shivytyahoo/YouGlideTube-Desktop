@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useUpdaterStore } from "../../store/useUpdaterStore";
 import { UpdateDialog } from "./UpdateDialog";
+import { WhatsNewDialog } from "./WhatsNewDialog";
 
 /**
  * Delay the startup check so it never competes with first paint or the initial
@@ -30,8 +31,11 @@ export function UpdateManager({ enabled }: { enabled: boolean }) {
       await store.loadPreferences();
       const latest = useUpdaterStore.getState();
       // An open dialog or an update waiting for its restart is not interrupted.
-      if (cancelled || !latest.autoCheck || latest.phase !== "idle") return;
-      await latest.checkForUpdates({ silent: true });
+      if (cancelled || latest.phase !== "idle") return;
+      if (latest.autoCheck) await latest.checkForUpdates({ silent: true });
+      // What's new is about the version already installed, so it runs even
+      // when automatic update checks are off.
+      await useUpdaterStore.getState().checkWhatsNew();
     };
     const startup = window.setTimeout(() => void check(), STARTUP_CHECK_DELAY_MS);
     const recheck = window.setInterval(() => void check(), LONG_SESSION_CHECK_MS);
@@ -43,5 +47,10 @@ export function UpdateManager({ enabled }: { enabled: boolean }) {
     };
   }, [enabled]);
 
-  return <UpdateDialog />;
+  return (
+    <>
+      <UpdateDialog />
+      <WhatsNewDialog />
+    </>
+  );
 }

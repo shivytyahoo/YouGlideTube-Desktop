@@ -291,6 +291,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "settings_notification_interval", summary: "settings_notification_interval_desc" },
     { title: "settings_notif_new_videos", summary: "settings_notif_new_videos_desc" },
     { title: "settings_notif_shorts", summary: "settings_notif_shorts_desc" },
+    { title: "settings_notif_comment_interactions", summary: "settings_notif_comment_interactions_desc" },
     { title: "settings_notif_downloads", summary: "settings_notif_downloads_desc" },
     { title: "settings_notif_reminders", summary: "settings_notif_reminders_desc" },
     { title: "settings_notif_updates", summary: "settings_notif_updates_desc" },
@@ -322,7 +323,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ]),
   ...rows("quality", [
     { title: "settings_default_resolution", summary: "settings_default_resolution_desc" },
-    { title: "settings_playback_method", summary: "settings_playback_method_desc", keywords: ["dash", "sabr", "hls", "direct", "source"] },
+    { title: "settings_playback_method", summary: "settings_playback_method_desc", keywords: ["visionos", "ios", "android vr", "kids", "sabr", "tv", "client"] },
     { title: "settings_preferred_codec" },
     { title: "settings_fallback_codec", summary: "settings_fallback_codec_desc" },
     { title: "settings_fast_quality_switch", summary: "settings_fast_quality_switch_desc" },

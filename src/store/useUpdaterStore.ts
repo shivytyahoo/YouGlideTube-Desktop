@@ -7,6 +7,7 @@ import {
   relaunchApp,
   type Update,
 } from "../lib/api/updater";
+import { getAppMetadata } from "../lib/appMetadata";
 import type { UpdateSupport } from "../lib/updateSupport";
 
 const UPDATER_PREFS_KEY = "updater_preferences";
@@ -22,6 +23,8 @@ export type UpdaterPhase =
 interface UpdaterPreferences {
   autoCheck: boolean;
   skippedVersion: string | null;
+  /** The version the what's-new dialog has already been shown for, or `null` before the first run. */
+  lastSeenVersion: string | null;
 }
 
 /**
@@ -48,6 +51,12 @@ interface UpdaterState {
   /** `null` until the backend has said whether this install updates itself. */
   support: UpdateSupport | null;
 
+  /** The version the what's-new dialog has already been shown for. */
+  lastSeenVersion: string | null;
+  /** The what's-new dialog is open for this version. */
+  whatsNewOpen: boolean;
+  whatsNewVersion: string | null;
+
   loadPreferences: () => Promise<void>;
   loadSupport: () => Promise<UpdateSupport>;
   setAutoCheck: (enabled: boolean) => Promise<void>;
@@ -57,6 +66,13 @@ interface UpdaterState {
   installUpdate: () => Promise<void>;
   skipCurrentVersion: () => Promise<void>;
   dismiss: () => void;
+  /**
+   * Shows what's new once after an update: when the running version differs from
+   * the last one recorded, the dialog opens — except on the very first run, where
+   * there is no previous version to have updated from.
+   */
+  checkWhatsNew: () => Promise<void>;
+  dismissWhatsNew: () => void;
 }
 
 async function persistPreferences(prefs: UpdaterPreferences) {
@@ -78,6 +94,10 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   prefsLoaded: false,
   support: null,
 
+  lastSeenVersion: null,
+  whatsNewOpen: false,
+  whatsNewVersion: null,
+
   loadPreferences: async () => {
     if (get().prefsLoaded) return;
     try {
@@ -86,11 +106,12 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       set({
         autoCheck: prefs.autoCheck !== false,
         skippedVersion: prefs.skippedVersion ?? null,
+        lastSeenVersion: prefs.lastSeenVersion ?? null,
         prefsLoaded: true,
       });
     } catch (error) {
       console.error("Failed to load updater preferences", error);
-      set({ autoCheck: true, skippedVersion: null, prefsLoaded: true });
+      set({ autoCheck: true, skippedVersion: null, lastSeenVersion: null, prefsLoaded: true });
     }
   },
 
@@ -103,7 +124,11 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   setAutoCheck: async (enabled) => {
     set({ autoCheck: enabled });
     try {
-      await persistPreferences({ autoCheck: enabled, skippedVersion: get().skippedVersion });
+      await persistPreferences({
+        autoCheck: enabled,
+        skippedVersion: get().skippedVersion,
+        lastSeenVersion: get().lastSeenVersion,
+      });
     } catch (error) {
       console.error("Failed to persist auto-check preference", error);
     }
@@ -171,7 +196,11 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     pendingUpdate = null;
     set({ dialogOpen: false, phase: "idle", skippedVersion: version });
     try {
-      await persistPreferences({ autoCheck: get().autoCheck, skippedVersion: version });
+      await persistPreferences({
+        autoCheck: get().autoCheck,
+        skippedVersion: version,
+        lastSeenVersion: get().lastSeenVersion,
+      });
     } catch (error) {
       console.error("Failed to persist skipped version", error);
     }
@@ -181,5 +210,36 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     // Never tear the dialog down mid-install.
     if (get().phase === "downloading") return;
     set({ dialogOpen: false, phase: "idle" });
+  },
+
+  checkWhatsNew: async () => {
+    let version: string;
+    try {
+      version = (await getAppMetadata()).version;
+    } catch {
+      return;
+    }
+    const lastSeen = get().lastSeenVersion;
+    // Record first, so the dialog opens at most once per version.
+    if (lastSeen !== version) {
+      set({ lastSeenVersion: version });
+      try {
+        await persistPreferences({
+          autoCheck: get().autoCheck,
+          skippedVersion: get().skippedVersion,
+          lastSeenVersion: version,
+        });
+      } catch (error) {
+        console.error("Failed to persist seen version", error);
+      }
+    }
+    if (lastSeen === null || lastSeen === version) return;
+    // An update dialog owns the screen; the notes stay readable in Settings → About.
+    if (get().dialogOpen || get().phase === "downloading" || get().phase === "installed") return;
+    set({ whatsNewOpen: true, whatsNewVersion: version });
+  },
+
+  dismissWhatsNew: () => {
+    set({ whatsNewOpen: false, whatsNewVersion: null });
   },
 }));

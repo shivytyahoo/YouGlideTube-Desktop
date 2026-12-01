@@ -151,7 +151,7 @@ async fn resolve(
                 .inner()
                 .clone();
             let info = service
-                .get_stream_info(&request.video_id, refresh)
+                .get_stream_info(&request.video_id, refresh, None)
                 .await
                 .map_err(|error| error.to_string())?;
             resolve_video(&info, selection)

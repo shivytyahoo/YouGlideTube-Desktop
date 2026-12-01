@@ -209,6 +209,9 @@ export interface StreamInfo {
   dashManifestUrl?: string | null;
   isLive?: boolean | null;
   sabr?: SabrStreamInfo | null;
+  /** The client whose answer this resolve came from ("VISIONOS", "MWEB",
+   * ...); absent for answers built before it was kept. */
+  resolvedClient?: string | null;
   /** Seek-bar preview sheets, one entry per resolution, smallest first. */
   storyboard?: StoryboardLevel[];
   /** How a 360 video maps onto its sphere; absent for a flat video. */
@@ -654,6 +657,14 @@ export interface Comment {
   isOwn?: boolean;
   /** The own comment's delete perform-action endpoint, as raw JSON. */
   deleteAction?: string | null;
+  /** The own comment's edit offer from its menu: the update params token
+   * and the path it posts to. Null unless the menu carried an edit dialog. */
+  editParams?: string | null;
+  editPath?: string | null;
+  /** The edit is a reply, so its new text travels as `replyText`. */
+  editIsReply?: boolean;
+  /** The edit dialog's pre-filled text, when the dialog carried one. */
+  editText?: string | null;
   /** The toolbar's vote commands, each a bare `performCommentActionEndpoint`
    * object as raw JSON to replay verbatim. Null when the comment carries no vote. */
   likeAction?: string | null;

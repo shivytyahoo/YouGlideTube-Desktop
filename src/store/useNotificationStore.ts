@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { getSetting, setSetting } from "../lib/api/db";
 import {
+  checkCommentInteractionsNow,
   checkSubscriptionsNow,
   clearNotifications,
   deleteNotification,
@@ -22,6 +23,17 @@ async function notificationsCheckAllowed(): Promise<boolean> {
     getSetting("notif_new_videos_enabled"),
   ]);
   return master !== "false" && newVideos !== "false";
+}
+
+/** The master switch and the Comment Activity toggle gate a comment check. The
+ * toggle defaults off, so a missing key must not run it — unlike the
+ * subscription gate above, an unreadable setting here means "no". */
+async function commentInteractionsCheckAllowed(): Promise<boolean> {
+  const [master, commentInteractions] = await Promise.all([
+    getSetting("notifications_enabled"),
+    getSetting("notif_comment_interactions_enabled"),
+  ]);
+  return master !== "false" && commentInteractions === "true";
 }
 
 interface NotificationState {
@@ -127,10 +139,17 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
 
   checkNow: async () => {
     if (get().checking) return false;
-    if (!(await notificationsCheckAllowed().catch(() => true))) return false;
+    const [subscriptionsAllowed, commentsAllowed] = await Promise.all([
+      notificationsCheckAllowed().catch(() => true),
+      commentInteractionsCheckAllowed().catch(() => false),
+    ]);
+    if (!subscriptionsAllowed && !commentsAllowed) return false;
     set({ checking: true });
     try {
-      await checkSubscriptionsNow();
+      // The two checks run on their own gates: a comment check never rides
+      // on the subscription gate, and neither blocks the other.
+      if (subscriptionsAllowed) await checkSubscriptionsNow();
+      if (commentsAllowed) await checkCommentInteractionsNow();
       await get().loadNotifications();
       set({ lastCheckedAt: Date.now() });
       return true;

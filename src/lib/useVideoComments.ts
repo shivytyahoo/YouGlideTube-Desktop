@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createComment, createCommentReply, deleteComment as deleteCommentApi, getComments, getPostComments, likeComment as likeCommentApi } from "./api/youtube";
+import { createComment, createCommentReply, deleteComment as deleteCommentApi, getComments, getPostComments, likeComment as likeCommentApi, updateComment as updateCommentApi } from "./api/youtube";
 import { logToBackend } from "./diagnostics";
 import { normalizeBackendError } from "./api/errors";
 import { formatCount } from "./utils";
@@ -326,6 +326,36 @@ export function useVideoComments(videoId: string | undefined, options: UseVideoC
     });
   }, []);
 
+  /** Saves an edited own comment, wherever it sits in the list, and shows
+   * the new text at once. False on failure; the caller shows why it stayed. */
+  const updateComment = useCallback(
+    async (commentId: string, text: string) => {
+      const target =
+        comments.find((comment) => comment.id === commentId) ??
+        Object.values(replies)
+          .flat()
+          .find((reply) => reply.id === commentId);
+      if (!target) return false;
+      const params = target.editParams?.trim();
+      if (!params) return false;
+      try {
+        const ok = await updateCommentApi(
+          params,
+          target.editPath ?? null,
+          target.editIsReply ?? false,
+          text,
+        );
+        if (!ok) throw new Error("server declined the edit");
+        replaceComment(commentId, { ...target, text });
+        return true;
+      } catch (err) {
+        console.warn("Failed to save the edited comment", err);
+        return false;
+      }
+    },
+    [comments, replies, replaceComment],
+  );
+
   /** Likes a comment, or withdraws the like when it is already liked — and
    * the same for dislike. As Android's `CommentsPager.vote` does: the
    * toolbar command for the direction, an optimistic count move, and the
@@ -454,6 +484,7 @@ export function useVideoComments(videoId: string | undefined, options: UseVideoC
     loadReplies,
     postReply,
     deleteComment,
+    updateComment,
     deleteError,
     toggleCommentLike,
     toggleCommentDislike,

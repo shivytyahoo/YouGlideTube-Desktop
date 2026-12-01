@@ -55,6 +55,8 @@ export interface CommentsSectionProps {
   /** Fills a side panel: the header stays and the list scrolls. */
   fill?: boolean;
   onClose?: () => void;
+  /** A notification tap asked for this comment: scroll to it and highlight it once loaded. */
+  targetCommentId?: string | null;
 }
 
 export interface LiveChatProps {

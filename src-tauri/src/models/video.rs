@@ -288,6 +288,11 @@ pub struct StreamInfo {
     pub dash_manifest_url: Option<String>,
     #[serde(default)]
     pub is_live: bool,
+    /// The client whose answer this resolve came from ("VISIONOS", "MWEB",
+    /// ...), so the frontend can tell a direct-URL win from a SABR one.
+    /// `None` for answers built before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_client: Option<String>,
     // SABR availability + (once a session is prepared) a local manifest URL.
     // `None` when extraction found no SABR metadata at all.
     #[serde(default)]

@@ -76,7 +76,7 @@ pub async fn get_download_formats(
 ) -> Result<DownloadOptions, ErrorResponse> {
     validate_video_id(&video_id).map_err(ErrorResponse::from)?;
     let stream_info = youtube_service
-        .get_stream_info(&video_id, false)
+        .get_stream_info(&video_id, false, None)
         .await
         .map_err(ErrorResponse::from)?;
     Ok(DownloadOptions {

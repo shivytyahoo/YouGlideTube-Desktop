@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.5 — 2026-12-01
+
+A parity release matching the Android app (1.1.6).
+
+- Hashtags now work everywhere: a #tag in a video description, a comment, a reply or a post opens search for that tag, even when the page sent no tap target for it
+- Comment activity notifications: replies and likes on your comments (on videos and on channel posts) notify in the system tray and the in-app inbox, and tapping opens the comment itself; off by default, turn it on in Settings → Notifications → Comment Activity; arrives on the periodic background check while the app is open and you are signed in, not instantly
+- Playback method is now a client choice: Auto, VisionOS, iOS Producer, Android VR, Kids, SABR or TV, from the player settings menu or Settings → Quality; a pick plays only through that client, with no fallback; the old transport picks (DASH, SABR, HLS, Direct) now mean Auto
+- Glass theme fixed: the glass theme actually turns the window translucent now, with the frosted Mica surface on Windows; before, an opaque background painted over the transparent window, so selecting glass changed nothing at all
+- What's new after an update: the app shows what changed once after an update
+- Signed-out Home is warmer: it greets you by the time of day and offers a Discover chip that opens Explore
+- Edit your own comments: your comments now offer Edit in the options menu, with the text pre-filled, for top-level comments and replies alike
+
 ## 1.0.4 — 2026-11-27
 
 A features release on top of 1.0.3.

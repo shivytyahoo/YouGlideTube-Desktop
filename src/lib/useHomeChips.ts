@@ -16,6 +16,12 @@ export const RECENT_CHIP = "recent";
 export const MIXES_CHIP = "mixes";
 export const LIVE_CHIP = "live";
 export const WATCHED_CHIP = "watched";
+/**
+ * Discover is a navigation chip, not a feed chip: it opens Explore rather
+ * than filtering Home. Android shows it for guests; signed-in users get it
+ * only if they opt in, which desktop has no setting for yet.
+ */
+export const DISCOVER_CHIP = "discover";
 
 /** A server home-feed chip, by label: the backend browses the feed with the chip's params. */
 export const serverChipKey = (label: string) => `server:${label}`;

@@ -42,6 +42,35 @@ export function linkifyPlain(text: string): RichText {
   return { text, spans, emojis: [] };
 }
 
+/**
+ * Bare hashtags in text YouTube already sent spans for: a timestamp or channel link must not
+ * leave a `#tag` in the same text dead. Server spans and emoji keep their ranges, and a `#`
+ * inside a plain URL stays a fragment, not a tag.
+ */
+export function withPlainHashtags(rich: RichText): RichText {
+  const taken: [number, number][] = [
+    ...rich.spans.map((span): [number, number] => [span.start, span.start + span.length]),
+    ...rich.emojis.map((emoji): [number, number] => [emoji.start, emoji.start + emoji.length]),
+  ];
+  for (const match of rich.text.matchAll(URL_PATTERN)) {
+    const found = match[2] ?? "";
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+    taken.push([start, start + found.length]);
+  }
+  const free = (start: number, end: number) => taken.every(([from, to]) => end <= from || start >= to);
+  const added: RichText["spans"] = [];
+  for (const match of rich.text.matchAll(HASHTAG_PATTERN)) {
+    const found = match[2] ?? "";
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+    const end = start + found.length;
+    if (!found || !free(start, end)) continue;
+    taken.push([start, end]);
+    added.push({ start, length: found.length, target: { kind: "hashtag", tag: found } });
+  }
+  if (added.length === 0) return rich;
+  return { ...rich, spans: [...rich.spans, ...added].sort((a, b) => a.start - b.start) };
+}
+
 /** `rich` cut into plain, linked and emoji pieces, in order. A run overlapping an earlier one is dropped. */
 export function richSegments(rich: RichText): RichSegment[] {
   const marks = [
