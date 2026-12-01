@@ -1,0 +1,33 @@
+/* The drifting circles behind the app content: one slow sine leg each,
+   ping-ponging between the base position and base plus the drift amplitude. */
+
+@keyframes ambient-circle-drift {
+  from {
+    transform: translate(0, 0);
+  }
+
+  to {
+    transform: translate(var(--drift-x), var(--drift-y));
+  }
+}
+
+.ambient-circle {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+  animation: ambient-circle-drift var(--drift-duration) linear infinite alternate;
+}
+
+/* Frozen mid-drift pose: the `to` end of the leg, as on Android when a
+   full-screen surface covers the circles. */
+.ambient-circles--frozen .ambient-circle {
+  animation: none;
+  transform: translate(var(--drift-x), var(--drift-y));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-circle {
+    animation: none;
+    transform: translate(var(--drift-x), var(--drift-y));
+  }
+}

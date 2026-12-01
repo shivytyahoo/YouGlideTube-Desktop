@@ -11,6 +11,7 @@ A parity release matching the Android app (1.1.6).
 - What's new after an update: the app shows what changed once after an update
 - Signed-out Home is warmer: it greets you by the time of day and offers a Discover chip that opens Explore
 - Edit your own comments: your comments now offer Edit in the options menu, with the text pre-filled, for top-level comments and replies alike
+- Video cards and background circles like the Android app: video cards now have the filled surface, shadow and press motion, with a scrim under the duration and badges for cleaned titles and set reminders; six faint circles drift slowly behind every screen, freezing on full-screen surfaces and turning off with battery saver
 
 ## 1.0.4 — 2026-11-27
 

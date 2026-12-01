@@ -6,7 +6,7 @@ import { useLikesStore } from '../../store/useLikesStore';
 import { useBlockedRevealStore } from '../../lib/blockedContent';
 import { BlockedVideoCard } from './BlockedVideoCard';
 import { useLiveStore } from '../../store/useLiveStore';
-import { Plus, Ban, Bell, BellRing, Check, Copy, Info, ListStart, MoreVertical, Trash2, GripHorizontal, Eye, EyeOff, Clock, ListPlus, ListVideo, Download, FileDown, User, Share2, ThumbsUp } from 'lucide-react';
+import { Plus, Ban, Bell, BellRing, Check, Copy, Info, ListStart, MoreVertical, Trash2, GripHorizontal, Eye, EyeOff, Clock, ListPlus, ListVideo, Download, FileDown, User, Share2, Sparkles, ThumbsUp } from 'lucide-react';
 import type { VideoSummary } from '../../types/video';
 import { Button } from '../ui/Button';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -18,6 +18,7 @@ import { useOriginalTitle } from '../../lib/useOriginalTitle';
 import { getVideoDetails } from '../../lib/api/youtube';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useAppSettingsStore } from '../../store/useAppSettingsStore';
+import { useBatterySaver } from '../../lib/useBatterySaver';
 import { useChannelAvatar } from '../../lib/useChannelAvatar';
 import { isUnavailableYoutubeThumbnail, resolveYoutubeThumbnailCandidates, upgradeAvatarUrl } from '../../lib/thumbnails';
 import { IS_LINUX_RUNTIME } from '../../lib/platform';
@@ -123,6 +124,19 @@ function LiveBadge({ className }: { className?: string }) {
   );
 }
 
+/**
+ * Scrim over the bottom of a thumbnail so the duration pill stays legible on
+ * light frames: black at 0.25 alpha, fading out by 60% of the height.
+ */
+function ThumbnailScrim() {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-[linear-gradient(to_top,rgb(0_0_0/0.25),transparent)]"
+    />
+  );
+}
+
 function getTitleClampStyle(maxLines: string | undefined): React.CSSProperties | undefined {
   const lines = Number(maxLines ?? '1');
   if (!Number.isFinite(lines) || lines <= 0) return undefined;
@@ -193,6 +207,12 @@ function VideoCardComponent({
   const showCardFeedback = useAppSettingsStore((s) => s.values[SETTINGS.CARD_FEEDBACK_ROW] === 'true');
   const toggleCardLike = useLikesStore((s) => s.toggleVideo);
   const isCardLiked = useLikesStore((s) => s.isLikedVideo(video.id));
+  const batterySaver = useBatterySaver();
+  // Android's press scale: the whole card shrinks to 0.97 while held. Battery
+  // saver leaves interaction motion off with the rest of the animation.
+  const pressScaleClass = batterySaver
+    ? ""
+    : " transition-transform duration-150 ease-out active:scale-[0.97]";
 
   const handleCardLike = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -285,6 +305,29 @@ function VideoCardComponent({
   const overriddenTitle = dearrowOverride?.title || null;
   const dearrowRandomFrame = useAppSettingsStore((state) => state.values[SETTINGS.DEARROW_RANDOM_FRAME] !== "false");
   const overriddenThumbnail = deArrowThumbnail(dearrowOverride, dearrowRandomFrame) || null;
+  // A DeArrow-cleaned title or frame earns the badge on the thumbnail's top
+  // end, and a set reminder earns the bell on its top start.
+  const showDeArrowBadge = Boolean(overriddenTitle || overriddenThumbnail);
+  const thumbnailCornerBadges = (
+    <>
+      {showDeArrowBadge && (
+        <div
+          className="absolute end-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-chrome-black/80 text-chrome-white"
+          aria-label={getString("watch_dearrow_badge_hint")}
+        >
+          <Sparkles size={12} />
+        </div>
+      )}
+      {isReminded && (
+        <div
+          className="absolute start-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-chrome-black/80 text-chrome-white"
+          aria-label={getString("upcoming_reminder_enabled")}
+        >
+          <Bell size={12} />
+        </div>
+      )}
+    </>
+  );
 
   const originalTitle = useOriginalTitle(isChannel || isLocalFile || overriddenTitle ? null : video.id, cardRef);
   const displayTitle = overriddenTitle || originalTitle || video.title;
@@ -784,7 +827,7 @@ function VideoCardComponent({
     return (
       <div
         ref={cardRef}
-        className={`group ${COLOR_WASH_HOST} flex w-full gap-2 rounded-xl p-1.5 -m-1.5`}
+        className={`group ${COLOR_WASH_HOST} flex w-full gap-2 rounded-xl p-1.5 -m-1.5 ${pressScaleClass}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onContextMenu={handleContextMenu}
@@ -811,6 +854,8 @@ function VideoCardComponent({
             <div className="h-full w-full bg-chrome-zinc-800" />
           )}
           {hoverPreview}
+          <ThumbnailScrim />
+          {thumbnailCornerBadges}
           {isLiveVideo ? (
             <LiveBadge className="absolute bottom-1 end-1" />
           ) : video.isUpcoming ? (
@@ -873,7 +918,7 @@ function VideoCardComponent({
     return (
       <div
         ref={cardRef}
-        className={`group ${COLOR_WASH_HOST} flex w-full flex-row gap-4 rounded-xl px-1 py-2 ${isSearchRow ? 'items-start' : 'items-center'}`}
+        className={`group ${COLOR_WASH_HOST} flex w-full flex-row gap-4 rounded-xl px-1 py-2 ${isSearchRow ? 'items-start' : 'items-center'} ${pressScaleClass}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onContextMenu={handleContextMenu}
@@ -920,6 +965,8 @@ function VideoCardComponent({
             <div className="h-full w-full bg-chrome-zinc-800" />
           )}
           {hoverPreview}
+          <ThumbnailScrim />
+          {thumbnailCornerBadges}
 
           {isLiveVideo ? (
             <LiveBadge className="absolute bottom-1 end-1" />
@@ -1029,14 +1076,14 @@ function VideoCardComponent({
   return (
     <div
       ref={cardRef}
-      className={`video-card flex flex-col gap-3 group ${COLOR_WASH_HOST} rounded-xl p-1.5 -m-1.5`}
+      className={`video-card group ${COLOR_WASH_HOST} flex flex-col rounded-[20px] bg-surface-container-high shadow-[0_2px_10px_rgba(0,0,0,0.28)] ring-1 ring-chrome-white/12 ${pressScaleClass}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onContextMenu={handleContextMenu}
     >
-      <ColorWash active={isHovered} color={dominantColor} alpha={0.2} />
+      <ColorWash active={isHovered} color={dominantColor} alpha={0.2} radius="rounded-[20px]" />
       <div
-        className="relative w-full aspect-video rounded-xl overflow-hidden bg-chrome-zinc-900 cursor-pointer"
+        className="relative aspect-video w-full cursor-pointer overflow-hidden rounded-t-[20px] bg-chrome-zinc-900"
         onClick={play}
           {...tabClickProps}
       >
@@ -1056,6 +1103,8 @@ function VideoCardComponent({
           <div className="w-full h-full bg-chrome-zinc-800" />
         )}
         {hoverPreview}
+        <ThumbnailScrim />
+        {thumbnailCornerBadges}
 
         {isLiveVideo ? (
           <LiveBadge className={`absolute end-1 ${showsProgressBar ? 'bottom-2' : 'bottom-1'}`} />
@@ -1089,7 +1138,7 @@ function VideoCardComponent({
         {thumbnailOverlay}
       </div>
 
-      <div className="flex gap-3 pe-1 relative z-10">
+      <div className="relative z-10 flex gap-3 px-4 pb-3 pt-3">
         {!hideChannelAvatar && (
           <div 
             onClick={(e) => { void handleChannelNavigate(e); }}

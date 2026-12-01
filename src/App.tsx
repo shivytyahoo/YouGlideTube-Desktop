@@ -103,6 +103,7 @@ import { setMusicPrefetchEnabled } from "./lib/musicStreamResolution";
 import { useCrossWindowSync } from "./lib/useCrossWindowSync";
 import { IS_MAIN_WINDOW } from "./lib/appWindow";
 import { SelectionMenu } from "./components/common/SelectionMenu";
+import { AmbientCircles } from "./components/ui/AmbientCircles";
 
 import { APP_TITLEBAR_HEIGHT } from "./lib/platform";
 import type { CSSProperties } from "react";
@@ -239,6 +240,17 @@ function App() {
       <SelectionMenu />
       <TitleBar />
       <div data-app-content className="relative min-h-0 flex-1">
+      {/*
+        The drifting circles behind every screen, as on Android. They freeze
+        while a full-screen surface (the watch player, Shorts) covers them;
+        the layer itself stays mounted so the pose is there when it returns.
+      */}
+      <AmbientCircles
+        animated={
+          !location.pathname.startsWith("/watch/") &&
+          !location.pathname.startsWith("/shorts")
+        }
+      />
       <Routes>
         <Route path="/onboarding" element={<Onboarding />} />
         
