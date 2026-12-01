@@ -205,6 +205,20 @@ impl YoutubeService {
         self.extractor.delete_comment(delete_action).await
     }
 
+    /// Saves an edited own comment, with the update params and path its menu
+    /// carried.
+    pub async fn update_comment(
+        &self,
+        update_params: &str,
+        update_path: Option<&str>,
+        is_reply: bool,
+        comment_text: &str,
+    ) -> AppResult<()> {
+        self.extractor
+            .update_comment(update_params, update_path, is_reply, comment_text)
+            .await
+    }
+
     /// Votes on a comment (like/dislike and their undos).
     pub async fn like_comment(&self, endpoint_json: &str) -> AppResult<()> {
         self.extractor.like_comment(endpoint_json).await

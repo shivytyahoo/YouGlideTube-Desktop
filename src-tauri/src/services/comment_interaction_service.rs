@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::api::innertube::extractors::notifications_inbox::{
     CommentInteractionItem, CommentInteractionKind,

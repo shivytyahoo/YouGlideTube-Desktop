@@ -152,11 +152,12 @@ pub fn parse_notifications_inbox_page(response: &Value) -> NotificationsInboxPag
         has_continuation = acc.continuation.is_some(),
         "notifications inbox page parsed"
     );
+    let parsed_count = items.len();
     NotificationsInboxPage {
         items,
         continuation: acc.continuation,
         renderer_count: acc.renderers.len(),
-        parsed_count: items.len(),
+        parsed_count,
         dropped_count: dropped,
         reported_unseen_count: acc.reported_unseen_count,
     }
