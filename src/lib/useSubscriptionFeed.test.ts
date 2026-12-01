@@ -142,4 +142,38 @@ describe("refreshing the whole feed", () => {
     expect(hook.videos.map((v) => v.id)).toEqual(["new1"]);
     await act(async () => root.unmount());
   });
+
+  it("refetches when the top-bar refresh remounts the page", async () => {
+    // The refresh remounts the page, which destroys the hook: the nonce
+    // detection must survive the remount, not just a bump while mounted.
+    // Fresh channel ids: the module-level feed cache is shared with the
+    // tests above, so reusing their ids would serve their cached feed.
+    vi.mocked(streamSubscriptionRssFeed).mockClear();
+    vi.mocked(streamSubscriptionRssFeed).mockImplementation(async (_ids, onFeed) => {
+      onFeed(batch([upload("old1", "g")], 2));
+    });
+    let hook!: ReturnType<typeof useSubscriptionFeed>;
+    const channels = [{ id: "g" }, { id: "h" }] as Parameters<typeof useSubscriptionFeed>[0];
+    function Probe() {
+      hook = useSubscriptionFeed(channels);
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(Probe)));
+    expect(hook.videos.map((v) => v.id)).toEqual(["old1"]);
+    expect(vi.mocked(streamSubscriptionRssFeed)).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+
+    vi.mocked(streamSubscriptionRssFeed).mockImplementation(async (_ids, onFeed) => {
+      onFeed(batch([upload("new1", "g")], 2));
+    });
+    await act(async () => {
+      useUiStore.setState((state) => ({ pageRefreshNonce: state.pageRefreshNonce + 1 }));
+    });
+    const root2 = createRoot(document.createElement("div"));
+    await act(async () => root2.render(createElement(Probe)));
+    expect(vi.mocked(streamSubscriptionRssFeed)).toHaveBeenCalledTimes(2);
+    expect(hook.videos.map((v) => v.id)).toEqual(["new1"]);
+    await act(async () => root2.unmount());
+  });
 });

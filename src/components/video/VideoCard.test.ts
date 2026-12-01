@@ -410,3 +410,60 @@ describe("VideoCard feedback row", () => {
     expect(host.textContent).toContain("Not interested");
   });
 });
+
+describe("VideoCard hover dim", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  const render = () =>
+    act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(VideoCard, {
+            video: { id: freshId(), title: "A video", channelName: "A channel" } as VideoSummary,
+            onPlay: vi.fn(),
+          }),
+        ),
+      ),
+    );
+
+  const setHoverDim = (enabled: boolean) => {
+    useAppSettingsStore.setState({
+      values: { ...useAppSettingsStore.getState().values, [SETTINGS.HOVER_DIM]: String(enabled) },
+    });
+  };
+
+  // The wash is the hover-only dark layer over the thumbnail.
+  const wash = () => host.querySelector(".group-hover\\:bg-chrome-black\\/10");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    useSettingsStore.setState({ dearrowEnabled: true });
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    setHoverDim(false);
+  });
+
+  it("shows no hover wash by default", async () => {
+    render();
+    await flush();
+    expect(wash()).toBeNull();
+  });
+
+  it("restores the hover wash once the setting is on", async () => {
+    setHoverDim(true);
+    render();
+    await flush();
+    expect(wash()).not.toBeNull();
+  });
+});

@@ -127,3 +127,45 @@ describe("AppearanceTab card feedback row", () => {
     expect(useAppSettingsStore.getState().values[SETTINGS.CARD_FEEDBACK_ROW]).toBe("true");
   });
 });
+
+describe("AppearanceTab hover dim", () => {
+  const hoverDimSwitch = () =>
+    host.querySelector(
+      `[data-setting-title="${getString("settings_hover_dim")}"] button[role="switch"]`,
+    );
+
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    // The store is a singleton: put the hover-dim setting back to its default between tests.
+    useAppSettingsStore.setState((state) => ({
+      values: { ...state.values, [SETTINGS.HOVER_DIM]: "false" },
+    }));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("is off by default", () => {
+    expect(useAppSettingsStore.getState().values[SETTINGS.HOVER_DIM]).toBe("false");
+    renderTab();
+    expect(hoverDimSwitch()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("turning it on persists the setting", async () => {
+    renderTab();
+    await act(async () => {
+      hoverDimSwitch()!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(useAppSettingsStore.getState().values[SETTINGS.HOVER_DIM]).toBe("true");
+  });
+});

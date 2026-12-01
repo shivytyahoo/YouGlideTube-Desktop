@@ -1022,7 +1022,8 @@ html.battery-saver .glass {
   height: 100% !important;
   max-width: none !important;
   max-height: none !important;
-  object-fit: contain !important;
+  /* No object-fit here: the resize mode's object-* class on the video governs it.
+     Forcing contain would make Fill and Zoom do nothing in full screen. */
 }
 
 /*

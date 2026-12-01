@@ -26,6 +26,8 @@ import { WATCH_LATER_PLAYLIST_ID, moveStoredPlaylistTrack } from "../../lib/play
 import { removeVideoFromQueuePlaylist } from "../../lib/queuePlaylistEdits";
 import { resolveDragMove, sortableRowStyle, useListDragSensors } from "../../lib/sortableList";
 import { usePlayerStore, type RepeatMode } from "../../store/usePlayerStore";
+import { useAppSettingsStore } from "../../store/useAppSettingsStore";
+import { SETTINGS } from "../../lib/settings/schema";
 import type { VideoSummary } from "../../types/video";
 import { useOriginalTitle } from "../../lib/useOriginalTitle";
 
@@ -60,6 +62,7 @@ interface QueueRowProps {
 
 function QueueRow({ video, index, isCurrent, isManual, onPlay, onRemove }: QueueRowProps) {
   const toSrc = useProxyImageSrc();
+  const hoverDim = useAppSettingsStore((s) => s.values[SETTINGS.HOVER_DIM] === "true");
   const {
     attributes,
     listeners,
@@ -107,8 +110,14 @@ function QueueRow({ video, index, isCurrent, isManual, onPlay, onRemove }: Queue
             loading="lazy"
           />
         ) : null}
-        <span className="absolute inset-0 grid place-items-center bg-chrome-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-          <Play className="h-5 w-5 fill-current text-chrome-white" />
+        <span className={`absolute inset-0 grid place-items-center opacity-0 transition-opacity group-hover:opacity-100 ${hoverDim ? "bg-chrome-black/40" : ""}`}>
+          {hoverDim ? (
+            <Play className="h-5 w-5 fill-current text-chrome-white" />
+          ) : (
+            <span className="grid h-9 w-9 place-items-center rounded-full bg-chrome-black/80 text-chrome-white">
+              <Play className="h-5 w-5 fill-current" />
+            </span>
+          )}
         </span>
         {video.durationSeconds ? (
           <span className="absolute bottom-1 end-1 rounded bg-chrome-black/80 px-1 py-0.5 font-mono text-[10px] text-chrome-white">

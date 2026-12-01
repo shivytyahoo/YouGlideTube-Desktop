@@ -55,6 +55,7 @@ export function AppearanceTab() {
   const [cardLikeButtons, setCardLikeButtons] = useBoolPref(SETTINGS.CARD_LIKE_BUTTONS, false);
   const [cardMarkWatched, setCardMarkWatched] = useBoolPref(SETTINGS.CARD_MARK_WATCHED, false);
   const [cardFeedbackRow, setCardFeedbackRow] = useBoolPref(SETTINGS.CARD_FEEDBACK_ROW, false);
+  const [hoverDim, setHoverDim] = useBoolPref(SETTINGS.HOVER_DIM, false);
   const [hideNavOnScroll, setHideNavOnScroll] = useBoolPref(SETTINGS.HIDE_NAV_ON_SCROLL, false);
   const [animatedBackgrounds, setAnimatedBackgrounds] = useBoolPref(SETTINGS.ANIMATED_BACKGROUNDS, true);
   const [interfaceMode, setInterfaceMode] = usePreference(SETTINGS.INTERFACE_MODE, "automatic");
@@ -272,6 +273,9 @@ export function AppearanceTab() {
           </SettingItem>
           <SettingItem title={getString("settings_card_feedback_row")} description={getString("settings_card_feedback_row_desc")}>
             <ToggleSwitch checked={cardFeedbackRow} onChange={setCardFeedbackRow} />
+          </SettingItem>
+          <SettingItem title={getString("settings_hover_dim")} description={getString("settings_hover_dim_desc")}>
+            <ToggleSwitch checked={hoverDim} onChange={setHoverDim} />
           </SettingItem>
         </SettingsGroup>
 

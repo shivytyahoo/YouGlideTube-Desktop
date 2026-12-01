@@ -40,6 +40,13 @@ const MAX_CACHED_VIDEOS = 500;
 
 const feedCache = new Map<string, CachedFeed>();
 
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh rescans however
+// fresh the cached feed is — and so does arriving here after refreshing
+// another page, since a refresh elsewhere still means fresh content is wanted.
+let lastPageRefreshNonceSeen = 0;
+
 async function loadPersistedFeed(): Promise<PersistedFeed | null> {
   try {
     const raw = await getSetting(FEED_CACHE_KEY);
@@ -127,10 +134,9 @@ export function useSubscriptionFeed(channels: SubscribedChannel[]) {
   );
   const channelIds = useMemo(() => feedKey(channels.map((channel) => channel.id)), [channels]);
   const scopeRequestRef = useRef(0);
-  // The top-bar refresh button bumps this; a change while this feed is
-  // mounted refreshes exactly like the page's own refresh button.
+  // The top-bar refresh button bumps this; a change refreshes exactly like
+  // the page's own refresh button.
   const pageRefreshNonce = useUiStore((s) => s.pageRefreshNonce);
-  const seenPageRefreshNonceRef = useRef(pageRefreshNonce);
   // Read by the load effect, which runs after this one in the same commit.
   const shownCountRef = useRef(0);
   useEffect(() => {
@@ -141,11 +147,11 @@ export function useSubscriptionFeed(channels: SubscribedChannel[]) {
     let active = true;
     const ids = channelIds.split('|').filter(Boolean);
 
-    // A top-bar refresh while this feed is mounted asks again however fresh
-    // the cached feed is. The ref starts at the mounted nonce, so arriving
-    // here after refreshing another page does not refetch on mount.
-    const globalRefresh = pageRefreshNonce !== seenPageRefreshNonceRef.current;
-    seenPageRefreshNonceRef.current = pageRefreshNonce;
+    // A top-bar refresh asks again however fresh the cached feed is. The
+    // nonce is module-level because the refresh remounts the page: a mount
+    // right after a refresh rescans, while a plain visit keeps the cache.
+    const globalRefresh = pageRefreshNonce !== lastPageRefreshNonceSeen;
+    lastPageRefreshNonceSeen = pageRefreshNonce;
 
     if (ids.length === 0) {
       setVideos([]);

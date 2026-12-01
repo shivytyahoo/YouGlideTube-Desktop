@@ -205,6 +205,7 @@ function VideoCardComponent({
   const showCardLikeButtons = useAppSettingsStore((s) => s.values[SETTINGS.CARD_LIKE_BUTTONS] === 'true');
   const showCardMarkWatched = useAppSettingsStore((s) => s.values[SETTINGS.CARD_MARK_WATCHED] === 'true');
   const showCardFeedback = useAppSettingsStore((s) => s.values[SETTINGS.CARD_FEEDBACK_ROW] === 'true');
+  const hoverDim = useAppSettingsStore((s) => s.values[SETTINGS.HOVER_DIM] === 'true');
   const toggleCardLike = useLikesStore((s) => s.toggleVideo);
   const isCardLiked = useLikesStore((s) => s.isLikedVideo(video.id));
   const batterySaver = useBatterySaver();
@@ -1134,7 +1135,9 @@ function VideoCardComponent({
           </>
         ) : null}
 
-        <div className="pointer-events-none absolute inset-0 bg-chrome-black/0 group-hover:bg-chrome-black/10 transition-colors duration-200" />
+        {hoverDim && (
+          <div className="pointer-events-none absolute inset-0 bg-chrome-black/0 group-hover:bg-chrome-black/10 transition-colors duration-200" />
+        )}
         {thumbnailOverlay}
       </div>
 

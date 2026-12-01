@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
-import { adaptivePlayerAspect, useReportVideoAspect } from "./adaptivePlayer";
+import { adaptiveFrameAspect, adaptivePlayerAspect, useReportVideoAspect } from "./adaptivePlayer";
 import { usePlayerStore } from "../store/usePlayerStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,6 +23,22 @@ describe("adaptivePlayerAspect", () => {
     expect(adaptivePlayerAspect(9 / 16, false, false)).toBeNull();
     expect(adaptivePlayerAspect(9 / 16, true, true)).toBeNull();
     expect(adaptivePlayerAspect(null, true, false)).toBeNull();
+  });
+});
+
+describe("adaptiveFrameAspect", () => {
+  it("keeps the fixed 16:9 frame for Fill and Zoom so they have something to stretch/crop against", () => {
+    expect(adaptiveFrameAspect("fill", 9 / 16, true, false)).toBeNull();
+    expect(adaptiveFrameAspect("zoom", 9 / 16, true, false)).toBeNull();
+    expect(adaptiveFrameAspect("fill", 4 / 3, true, false)).toBeNull();
+    expect(adaptiveFrameAspect("zoom", 4 / 3, true, false)).toBeNull();
+  });
+
+  it("adapts the frame to the video for Fit, like adaptivePlayerAspect", () => {
+    expect(adaptiveFrameAspect("fit", 9 / 16, true, false)).toBeCloseTo(9 / 16);
+    expect(adaptiveFrameAspect("fit", 16 / 9, true, false)).toBeNull();
+    expect(adaptiveFrameAspect("fit", 9 / 16, true, true)).toBeNull();
+    expect(adaptiveFrameAspect("fit", 9 / 16, false, false)).toBeNull();
   });
 });
 

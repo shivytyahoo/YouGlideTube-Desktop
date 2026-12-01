@@ -2,7 +2,7 @@ import { PictureInPicture2 } from "lucide-react";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { requestPopoutReturn } from "../../lib/pipHandoff";
 import { getString } from "../../lib/i18n/index";
-import { adaptivePlayerAspect } from "../../lib/adaptivePlayer";
+import { adaptiveFrameAspect } from "../../lib/adaptivePlayer";
 import { SETTINGS } from "../../lib/settings/schema";
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 
@@ -14,7 +14,8 @@ export function WatchPlayerSlot() {
   const isPoppedOut = videoPlayerMode === "window";
   const adaptiveEnabled = useAppSettingsStore((s) => s.values[SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED] !== "false");
   const videoAspect = usePlayerStore((s) => s.videoAspect);
-  const tallerAspect = adaptivePlayerAspect(videoAspect, adaptiveEnabled, isTheaterMode);
+  const videoFit = usePlayerStore((s) => s.videoFit);
+  const tallerAspect = adaptiveFrameAspect(videoFit, videoAspect, adaptiveEnabled, isTheaterMode);
 
   const overlayClass =
     "absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-[inherit] bg-chrome-black/85 text-sm font-medium text-chrome-zinc-300 transition-colors hover:text-chrome-white";

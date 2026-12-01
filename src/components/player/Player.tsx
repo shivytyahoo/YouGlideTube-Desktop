@@ -70,7 +70,7 @@ import { SETTINGS } from "../../lib/settings/schema";
 import { loudnessFactor } from "../../lib/loudness";
 import { useVideoEq } from "../../lib/audio/useVideoEq";
 import { useVolumeLevel } from "../../lib/audio/volumeBoost";
-import { adaptivePlayerAspect, useReportVideoAspect } from "../../lib/adaptivePlayer";
+import { adaptiveFrameAspect, useReportVideoAspect } from "../../lib/adaptivePlayer";
 import { IS_LINUX_RUNTIME } from "../../lib/platform";
 import { videoPlayerKeyAction } from "../../lib/videoPlayerKeys";
 import { IS_MAIN_WINDOW } from "../../lib/appWindow";
@@ -2595,7 +2595,7 @@ export const Player: React.FC<PlayerProps> = ({
 
   // The root stays unclipped so the glow can leave it; what it used to clip lives in the content wrapper.
   const fillsTallerSlot =
-    !isPipMode && !isFullscreen && adaptivePlayerAspect(videoAspect, adaptiveEnabled, isTheaterSurface) !== null;
+    !isPipMode && !isFullscreen && adaptiveFrameAspect(videoFit, videoAspect, adaptiveEnabled, isTheaterSurface) !== null;
   const playerRootClasses = cx(
     "relative w-full outline-none",
     fillsTallerSlot ? "h-full" : "aspect-video",

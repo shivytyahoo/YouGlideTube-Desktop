@@ -94,6 +94,7 @@ export function ShortCard({ short, queue, variant = "grid", finiteQueue = false,
 
   const shortRoute = disableShortsPlayer ? `/watch/${short.id}` : `/shorts/${short.id}`;
   const shortsPreviewQuality = useAppSettingsStore((state) => state.values[SETTINGS.SHORTS_PREVIEW_QUALITY] ?? "auto");
+  const hoverDim = useAppSettingsStore((state) => state.values[SETTINGS.HOVER_DIM] === "true");
   const previewThumbnailUrl = short.thumbnailUrl
     ? shortsPreviewQuality === "low"
       ? short.thumbnailUrl
@@ -231,7 +232,7 @@ export function ShortCard({ short, queue, variant = "grid", finiteQueue = false,
               loading="lazy"
             />
           )}
-          <span className="absolute inset-0 grid place-items-center bg-chrome-black/10 opacity-0 transition-opacity group-hover:opacity-100">
+          <span className={`absolute inset-0 grid place-items-center opacity-0 transition-opacity group-hover:opacity-100 ${hoverDim ? "bg-chrome-black/10" : ""}`}>
             <span className="grid h-10 w-10 place-items-center rounded-full bg-primary text-chrome-white">
               <Play size={isShelf ? 16 : 18} fill="currentColor" />
             </span>

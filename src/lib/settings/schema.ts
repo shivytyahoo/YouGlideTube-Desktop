@@ -70,6 +70,8 @@ export const SETTINGS = {
   CARD_LIKE_BUTTONS: "card_like_buttons",
   CARD_MARK_WATCHED: "card_mark_watched",
   CARD_FEEDBACK_ROW: "card_feedback_row",
+  /** Darken video thumbnails while the mouse hovers over them. Default off. */
+  HOVER_DIM: "hover_dim",
   SUBS_SHORTS_SHELF: "subs_shorts_shelf",
   HOME_LAYOUT: "home_layout",
   SHARE_WITHOUT_TEXT: "share_without_text",
@@ -483,6 +485,8 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.CARD_LIKE_BUTTONS, "appearance", false, "wired"),
   bool(SETTINGS.CARD_MARK_WATCHED, "appearance", false, "wired"),
   bool(SETTINGS.CARD_FEEDBACK_ROW, "appearance", false, "wired"),
+  /** Darken video thumbnails while the mouse hovers over them. Default off. */
+  bool(SETTINGS.HOVER_DIM, "appearance", false, "wired"),
   bool(SETTINGS.HIDE_NAV_ON_SCROLL, "appearance", false, "wired"),
   bool(SETTINGS.ANIMATED_BACKGROUNDS, "appearance", true, "wired"),
   str(SETTINGS.INTERFACE_MODE, "appearance", "automatic", "wired", ["automatic", "mobile"]),

@@ -12,6 +12,9 @@ A parity release matching the Android app (1.1.6).
 - Signed-out Home is warmer: it greets you by the time of day and offers a Discover chip that opens Explore
 - Edit your own comments: your comments now offer Edit in the options menu, with the text pre-filled, for top-level comments and replies alike
 - Video cards and background circles like the Android app: video cards now have the filled surface, shadow and press motion, with a scrim under the duration and badges for cleaned titles and set reminders; six faint circles drift slowly behind every screen, freezing on full-screen surfaces and turning off with battery saver
+- Player resize finally works: Fill stretches the video to fill the frame and Zoom crops it to fill, instead of every mode looking the same as Fit; before, the player shrank its frame to the video's own shape, so Fit, Fill and Zoom all rendered identically, and full screen forced Fit no matter what you picked
+- Hover dim is now a choice, off by default: hovering a video no longer darkens its thumbnail, and a new Settings → Appearance toggle brings the old hover dim back for anyone who wants it
+- The top-bar refresh button actually reloads the page now: Home refetches its feed and Subscriptions rescans, instead of both serving their cached content so the button appeared to do nothing
 
 ## 1.0.4 — 2026-11-27
 

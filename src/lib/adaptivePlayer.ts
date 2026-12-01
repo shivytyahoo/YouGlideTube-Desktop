@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { usePlayerStore } from "../store/usePlayerStore";
+import { usePlayerStore, type VideoFit } from "../store/usePlayerStore";
 
 const WIDEST = 16 / 9;
 /** Anything narrower than a phone-shot video still gets this shape, so the page keeps a usable player. */
@@ -13,6 +13,22 @@ export function adaptivePlayerAspect(videoAspect: number | null, enabled: boolea
   if (!enabled || theater || videoAspect === null || !(videoAspect > 0)) return null;
   if (videoAspect >= WIDEST - 0.01) return null;
   return Math.max(NARROWEST, videoAspect);
+}
+
+/**
+ * The frame shape for the chosen resize mode. Fill and Zoom need the fixed 16:9
+ * frame to stretch/crop against: shrinking the frame to the video's own shape
+ * would make Fit, Fill and Zoom all render identically, so the resize option
+ * would appear to do nothing.
+ */
+export function adaptiveFrameAspect(
+  videoFit: VideoFit,
+  videoAspect: number | null,
+  enabled: boolean,
+  theater: boolean,
+): number | null {
+  if (videoFit !== "fit") return null;
+  return adaptivePlayerAspect(videoAspect, enabled, theater);
 }
 
 /** Tells the store the shape of the video playing, which is known only once its metadata has loaded. */

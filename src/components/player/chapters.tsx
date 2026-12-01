@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Logo } from "../common/Logo";
 import { X, Repeat, Search, Share2, Play, Loader2 } from "lucide-react";
 import { usePlayerStore } from "../../store/usePlayerStore";
+import { useAppSettingsStore } from "../../store/useAppSettingsStore";
+import { SETTINGS } from "../../lib/settings/schema";
 import { useUiStore } from "../../store/useUiStore";
 import type { VideoChapter, CaptionTrack } from "../../types/video";
 import { fetchCaptionText } from "../../lib/captionText";
@@ -57,6 +59,7 @@ export const Chapters: React.FC<ChaptersProps> = ({
   seekTo,
 }) => {
   const currentTime = usePlayerStore((state) => state.currentTime);
+  const hoverDim = useAppSettingsStore((s) => s.values[SETTINGS.HOVER_DIM] === "true");
   const loopChapter = usePlayerStore((state) => state.loopChapter);
   const setLoopChapter = usePlayerStore((state) => state.setLoopChapter);
   const showToast = useUiStore((state) => state.showToast);
@@ -333,8 +336,14 @@ export const Chapters: React.FC<ChaptersProps> = ({
                       )}
 
                       {/* Play Overlay */}
-                      <div className={`absolute inset-0 bg-chrome-black/40 flex items-center justify-center transition-opacity ${isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
-                        <Play size={20} className="text-chrome-white fill-chrome-white" />
+                      <div className={`absolute inset-0 flex items-center justify-center transition-opacity ${isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"} ${hoverDim ? "bg-chrome-black/40" : ""}`}>
+                        {hoverDim ? (
+                          <Play size={20} className="text-chrome-white fill-chrome-white" />
+                        ) : (
+                          <span className="grid h-9 w-9 place-items-center rounded-full bg-chrome-black/80">
+                            <Play size={18} className="text-chrome-white fill-chrome-white" />
+                          </span>
+                        )}
                       </div>
 
                       {/* Red Time Badge */}

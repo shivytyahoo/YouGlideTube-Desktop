@@ -9,6 +9,13 @@ import {
   setHomeFeedVisible,
   type HomeSnapshot,
 } from "./api/homeFeed";
+import { useUiStore } from "../store/useUiStore";
+
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh refetches instead
+// of serving the cached feed.
+let lastRefreshNonceSeen = 0;
 
 /**
  * Home's feed as the backend builds it: opened on mount, kept current by the `home-feed` event,
@@ -30,6 +37,12 @@ export function useHomeFeed(enabled: boolean) {
     }
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    // A refresh-remount refetches like the page's own refresh button; a plain
+    // visit opens the cached feed. Read once here: the remount destroys this
+    // hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
     void (async () => {
       try {
         const stop = await onHomeFeedChanged((next) => {
@@ -40,7 +53,7 @@ export function useHomeFeed(enabled: boolean) {
           return;
         }
         unlisten = stop;
-        const opened = await openHomeFeed();
+        const opened = isRefreshRemount ? await refreshHomeFeed() : await openHomeFeed();
         if (disposed) return;
         accept(opened);
         await setHomeFeedVisible(true);
