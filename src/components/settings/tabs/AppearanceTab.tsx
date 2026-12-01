@@ -27,6 +27,7 @@ import { GraphicsCompatibilitySection } from "../GraphicsCompatibilitySection";
 import { MAX_FONT_MB, fontImportMessage, importCustomFont } from "../../../lib/appFont";
 import { useUiStore } from "../../../store/useUiStore";
 import { formatExactDate } from "../../../lib/publishedDate";
+import { FESTIVAL_BACKGROUNDS } from "../../../lib/festival/festivalBackgrounds";
 
 export function AppearanceTab() {
   const {
@@ -58,6 +59,7 @@ export function AppearanceTab() {
   const [hoverDim, setHoverDim] = useBoolPref(SETTINGS.HOVER_DIM, false);
   const [hideNavOnScroll, setHideNavOnScroll] = useBoolPref(SETTINGS.HIDE_NAV_ON_SCROLL, false);
   const [animatedBackgrounds, setAnimatedBackgrounds] = useBoolPref(SETTINGS.ANIMATED_BACKGROUNDS, true);
+  const [animatedBackground, setAnimatedBackground] = usePreference(SETTINGS.ANIMATED_BACKGROUND, "none");
   const [interfaceMode, setInterfaceMode] = usePreference(SETTINGS.INTERFACE_MODE, "automatic");
   const [dateFormat, setDateFormat] = usePreference(SETTINGS.DATE_FORMAT_STYLE, "system");
   const [dateLists, setDateLists] = usePreference(SETTINGS.DATE_MODE_LISTS, "default");
@@ -286,6 +288,18 @@ export function AppearanceTab() {
           <SettingItem title={getString("settings_animated_backgrounds")} description={getString("settings_animated_backgrounds_desc")}>
             <ToggleSwitch checked={animatedBackgrounds} onChange={setAnimatedBackgrounds} />
           </SettingItem>
+          {animatedBackgrounds && (
+            <SettingItem title={getString("settings_animated_background_choice")}>
+              <Select
+                value={animatedBackground}
+                onChange={setAnimatedBackground}
+                options={FESTIVAL_BACKGROUNDS.map((background) => ({
+                  value: background.id,
+                  label: getString(background.nameKey),
+                }))}
+              />
+            </SettingItem>
+          )}
           <SettingItem title={getString("settings_interface_mode")} description={getString("settings_interface_mode_desc")}>
             <Select
               value={interfaceMode}

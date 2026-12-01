@@ -96,6 +96,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "settings_hover_dim", summary: "settings_hover_dim_desc" },
     { title: "settings_hide_nav_on_scroll", summary: "settings_hide_nav_on_scroll_desc" },
     { title: "settings_animated_backgrounds", summary: "settings_animated_backgrounds_desc" },
+    { title: "settings_animated_background_choice" },
     { title: "settings_interface_mode", summary: "settings_interface_mode_desc" },
   ]),
   ...rows("player", [

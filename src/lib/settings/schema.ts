@@ -1,4 +1,5 @@
 import type { StringKey } from "../i18n/index";
+import { FESTIVAL_BACKGROUND_IDS } from "../festival/festivalBackgrounds";
 import { IS_LINUX_RUNTIME } from "../platform";
 import { MINI_PLAYER_SIZES } from "../miniPlayerSize";
 
@@ -77,6 +78,8 @@ export const SETTINGS = {
   SHARE_WITHOUT_TEXT: "share_without_text",
   HIDE_NAV_ON_SCROLL: "hide_nav_on_scroll",
   ANIMATED_BACKGROUNDS: "animated_backgrounds",
+  /** Which festival background drifts over the circles, as on Android. Default none. */
+  ANIMATED_BACKGROUND: "animated_background",
   LIBRARY_PREVIEWS: "library_previews",
   SEPARATE_PLAYLISTS: "separate_playlists",
   INTERFACE_MODE: "interface_mode",
@@ -489,6 +492,7 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.HOVER_DIM, "appearance", false, "wired"),
   bool(SETTINGS.HIDE_NAV_ON_SCROLL, "appearance", false, "wired"),
   bool(SETTINGS.ANIMATED_BACKGROUNDS, "appearance", true, "wired"),
+  str(SETTINGS.ANIMATED_BACKGROUND, "appearance", "none", "wired", FESTIVAL_BACKGROUND_IDS),
   str(SETTINGS.INTERFACE_MODE, "appearance", "automatic", "wired", ["automatic", "mobile"]),
 
   bool(SETTINGS.BACKGROUND_PLAY, "player", true, "wired"),

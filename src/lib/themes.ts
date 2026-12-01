@@ -345,6 +345,12 @@ export function themeCssVariables(colors: ThemeColors, variant: ThemeVariant): R
     "--color-secondary-val": colors.secondary,
     "--color-background-val": colors.background,
     "--color-surface-val": colors.surface,
+    // The pill glass's tint base (Android's scheme.surfaceVariant): M3 tones
+    // the surface toward onSurface — 25% in dark, 10% in light — which lands
+    // on the baseline scheme's surfaceVariant in both variants.
+    "--color-surface-variant-val": variant === "light"
+      ? `color-mix(in srgb, ${colors.surface} 90%, ${colors.onSurface})`
+      : `color-mix(in srgb, ${colors.surface} 75%, ${colors.onSurface})`,
     "--color-surface-container-low-val": colors.surfaceContainerLow,
     "--color-surface-container-val": colors.surfaceContainer,
     "--color-surface-container-high-val": colors.surfaceContainerHigh,

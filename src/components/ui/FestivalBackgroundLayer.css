@@ -1,0 +1,317 @@
+/* Festival backgrounds over the Morphe circles: one CSS leg per motion, with the
+   durations and delays set inline from the spec. Negative delays spread the
+   particles mid-journey at mount, as on Android. */
+
+@keyframes festival-rise {
+  from {
+    transform: translateY(105vh);
+  }
+
+  to {
+    transform: translateY(-12vh);
+  }
+}
+
+@keyframes festival-fall {
+  from {
+    transform: translateY(-12vh);
+  }
+
+  to {
+    transform: translateY(105vh);
+  }
+}
+
+@keyframes festival-sway {
+  from {
+    transform: translateX(-14px);
+  }
+
+  to {
+    transform: translateX(14px);
+  }
+}
+
+@keyframes festival-sway-wide {
+  from {
+    transform: translateX(-18px);
+  }
+
+  to {
+    transform: translateX(18px);
+  }
+}
+
+@keyframes festival-bob {
+  from {
+    transform: translateY(-12px);
+  }
+
+  to {
+    transform: translateY(12px);
+  }
+}
+
+@keyframes festival-twinkle {
+  from {
+    opacity: 0.35;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes festival-burst-dot {
+  from {
+    transform: rotate(var(--burst-angle)) translateX(0);
+    opacity: 1;
+  }
+
+  to {
+    transform: rotate(var(--burst-angle)) translateX(var(--burst-radius));
+    opacity: 0;
+  }
+}
+
+@keyframes festival-burst-core {
+  from {
+    opacity: 0.8;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+/* A diya flame's flicker: one fast cycle, the flame swelling and brightening
+   and back, as on Android's 160 ms flicker clock. */
+@keyframes festival-flicker {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.85;
+  }
+
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scale(0.92);
+    opacity: 0.85;
+  }
+}
+
+/* A lamp's edge fade: in at the bottom edge, out at the top, so the rise
+   restart never pops. */
+@keyframes festival-journey-fade {
+  0% {
+    opacity: 0;
+  }
+
+  8% {
+    opacity: 1;
+  }
+
+  92% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The generic rise/fall edge fade: Android multiplies a particle's alpha by
+   sin(phase * pi), so it is invisible at both ends of its journey and
+   brightest mid-screen. The twinkle leg inside still varies it further. */
+@keyframes festival-journey-fade-sine {
+  0% {
+    opacity: 0;
+  }
+
+  50% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* An ember burns out as it climbs. */
+@keyframes festival-ember-fade {
+  from {
+    opacity: 0.55;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+.festival-particle {
+  position: absolute;
+  will-change: transform;
+}
+
+.festival-particle--rise {
+  animation: festival-rise linear infinite, festival-journey-fade-sine linear infinite;
+}
+
+.festival-particle--fall {
+  animation: festival-fall linear infinite, festival-journey-fade-sine linear infinite;
+}
+
+.festival-particle--float {
+  animation: none;
+}
+
+/* Diwali's dedicated lamps: the rise leg plus the edge fade, so the restart
+   never pops. This rule follows the rise rule so the two-leg shorthand wins. */
+.festival-particle--diya {
+  animation: festival-rise linear infinite, festival-journey-fade linear infinite;
+}
+
+/* Diwali's embers: the rise leg plus the burn-out fade. */
+.festival-particle--ember {
+  animation: festival-rise linear infinite, festival-ember-fade linear infinite;
+}
+
+.festival-diya-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: festival-flicker 160ms linear infinite;
+}
+
+.festival-ember-dot {
+  display: block;
+  border-radius: 9999px;
+}
+
+.festival-particle--rise .festival-particle__sway,
+.festival-particle--fall .festival-particle__sway {
+  animation: festival-sway 4s ease-in-out infinite alternate;
+}
+
+.festival-particle--float .festival-particle__sway {
+  animation: festival-sway-wide 4s ease-in-out infinite alternate;
+}
+
+.festival-particle__bob {
+  animation: festival-bob 6s ease-in-out infinite alternate;
+}
+
+.festival-particle__twinkle {
+  animation: festival-twinkle 1.2s ease-in-out infinite alternate;
+}
+
+.festival-particle__sway,
+.festival-particle__bob,
+.festival-particle__twinkle {
+  display: block;
+  will-change: transform, opacity;
+}
+
+.festival-shape {
+  display: block;
+  overflow: visible;
+}
+
+.festival-particle--burst {
+  width: 0;
+  height: 0;
+}
+
+.festival-burst-dot,
+.festival-burst-core {
+  position: absolute;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+}
+
+.festival-burst-dot {
+  animation: festival-burst-dot linear infinite;
+}
+
+.festival-burst-core {
+  animation: festival-burst-core linear infinite;
+}
+
+/* Frozen mid-motion pose: the journey sits halfway up the screen, the sway
+   and bob rest at their base position, the twinkle at mid-alpha, and a burst
+   halfway out — the same rule as the circles. */
+.festival-background--frozen .festival-particle--rise,
+.festival-background--frozen .festival-particle--fall {
+  animation: none;
+  transform: translateY(50vh);
+}
+
+.festival-background--frozen .festival-particle__sway,
+.festival-background--frozen .festival-particle__bob {
+  animation: none;
+  transform: none;
+}
+
+.festival-background--frozen .festival-particle__twinkle {
+  animation: none;
+  opacity: 0.7;
+}
+
+.festival-background--frozen .festival-burst-dot {
+  animation: none;
+  transform: rotate(var(--burst-angle)) translateX(calc(var(--burst-radius) * 0.5));
+  opacity: 0.5;
+}
+
+.festival-background--frozen .festival-burst-core {
+  animation: none;
+  opacity: 0.4;
+}
+
+.festival-background--frozen .festival-diya-flame {
+  animation: none;
+}
+
+.festival-background--frozen .festival-particle--ember {
+  opacity: 0.28;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .festival-particle--rise,
+  .festival-particle--fall {
+    animation: none;
+    transform: translateY(50vh);
+  }
+
+  .festival-particle__sway,
+  .festival-particle__bob {
+    animation: none;
+    transform: none;
+  }
+
+  .festival-particle__twinkle {
+    animation: none;
+    opacity: 0.7;
+  }
+
+  .festival-burst-dot {
+    animation: none;
+    transform: rotate(var(--burst-angle)) translateX(calc(var(--burst-radius) * 0.5));
+    opacity: 0.5;
+  }
+
+  .festival-burst-core {
+    animation: none;
+    opacity: 0.4;
+  }
+
+  .festival-diya-flame {
+    animation: none;
+  }
+
+  .festival-particle--ember {
+    opacity: 0.28;
+  }
+}

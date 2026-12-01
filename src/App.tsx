@@ -104,6 +104,8 @@ import { useCrossWindowSync } from "./lib/useCrossWindowSync";
 import { IS_MAIN_WINDOW } from "./lib/appWindow";
 import { SelectionMenu } from "./components/common/SelectionMenu";
 import { AmbientCircles } from "./components/ui/AmbientCircles";
+import { FestivalBackgroundLayer } from "./components/ui/FestivalBackgroundLayer";
+import { SETTINGS } from "./lib/settings/schema";
 
 import { APP_TITLEBAR_HEIGHT } from "./lib/platform";
 import type { CSSProperties } from "react";
@@ -144,6 +146,14 @@ function App() {
   // or has battery saver on. The app underneath keeps loading; the intro
   // never gates content.
   const batterySaver = useBatterySaver();
+  // Festival background: the master animated-backgrounds switch is the on/off,
+  // the choice picks the festival. Both live in the settings store.
+  const animatedBackgrounds = useAppSettingsStore(
+    (state) => state.values[SETTINGS.ANIMATED_BACKGROUNDS] !== "false",
+  );
+  const animatedBackgroundId = useAppSettingsStore(
+    (state) => state.values[SETTINGS.ANIMATED_BACKGROUND] ?? "none",
+  );
   const [showIntro, setShowIntro] = useState(
     () => IS_MAIN_WINDOW && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
@@ -251,6 +261,20 @@ function App() {
           !location.pathname.startsWith("/shorts")
         }
       />
+      {/*
+        Festival background over the circles, as on Android: the master
+        animated-backgrounds switch is the on/off, the choice picks the
+        festival. Same freeze rule as the circles.
+      */}
+      {animatedBackgrounds && (
+        <FestivalBackgroundLayer
+          backgroundId={animatedBackgroundId}
+          animated={
+            !location.pathname.startsWith("/watch/") &&
+            !location.pathname.startsWith("/shorts")
+          }
+        />
+      )}
       <Routes>
         <Route path="/onboarding" element={<Onboarding />} />
         

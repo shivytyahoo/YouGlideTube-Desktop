@@ -1,6 +1,9 @@
 import { useRef } from "react";
 import { usePlayerStore } from "../../store/usePlayerStore";
+import { useAppSettingsStore } from "../../store/useAppSettingsStore";
+import { SETTINGS } from "../../lib/settings/schema";
 import { usePageEnterMotion } from "../../lib/usePageEnterMotion";
+import { FestivalBackgroundLayer } from "../ui/FestivalBackgroundLayer";
 import type { WatchLayoutProps } from "./types";
 
 function cx(...parts: Array<string | false | null | undefined>): string {
@@ -22,6 +25,17 @@ function cx(...parts: Array<string | false | null | undefined>): string {
 */
 export function WatchLayout({ player, metadata, description, comments, sidebar }: WatchLayoutProps) {
   const isTheaterMode = usePlayerStore((s) => s.isTheaterMode);
+  const isVideoFullscreen = usePlayerStore((s) => s.isVideoFullscreen);
+  const isPip = usePlayerStore((s) => s.videoPlayerMode === "pip");
+  // The player page is opaque, so the root layer never reaches it: it gets
+  // its own festival layer, as on Android — animated while the page is
+  // actually visible, frozen while fullscreen video or PiP covers it.
+  const animatedBackgrounds = useAppSettingsStore(
+    (state) => state.values[SETTINGS.ANIMATED_BACKGROUNDS] !== "false",
+  );
+  const animatedBackgroundId = useAppSettingsStore(
+    (state) => state.values[SETTINGS.ANIMATED_BACKGROUND] ?? "none",
+  );
   const mainRef = useRef<HTMLDivElement>(null);
   const sideRef = useRef<HTMLDivElement>(null);
   // The player glides to its new box; what moved under it fades in at its new place.
@@ -30,7 +44,13 @@ export function WatchLayout({ player, metadata, description, comments, sidebar }
   usePageEnterMotion(sideRef, layoutKey, false);
 
   return (
-    <div className="min-h-screen bg-background pb-32 text-chrome-neutral-100">
+    <div className="relative min-h-screen bg-background pb-32 text-chrome-neutral-100">
+      {animatedBackgrounds && (
+        <FestivalBackgroundLayer
+          backgroundId={animatedBackgroundId}
+          animated={!isVideoFullscreen && !isPip}
+        />
+      )}
       <div
         className={cx(
           "mx-auto grid w-full grid-cols-1 items-start gap-x-6 gap-y-5 lg:grid-rows-[auto_1fr]",

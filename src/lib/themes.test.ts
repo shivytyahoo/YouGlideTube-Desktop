@@ -86,6 +86,18 @@ describe("themes", () => {
     expect(row("amoled")["--color-surface-row-hover-val"]).toBe(theme.variants.amoled.surfaceContainerHighest);
   });
 
+  it("tones the pill glass base toward onSurface, dark and light", () => {
+    const theme = BUILTIN_THEMES[0]!;
+    const dark = themeCssVariables(theme.variants.dark, "dark")["--color-surface-variant-val"]!;
+    expect(dark).toContain(theme.variants.dark.surface);
+    expect(dark).toContain(theme.variants.dark.onSurface);
+    expect(dark).toContain("75%");
+    const light = themeCssVariables(theme.variants.light, "light")["--color-surface-variant-val"]!;
+    expect(light).toContain(theme.variants.light.surface);
+    expect(light).toContain(theme.variants.light.onSurface);
+    expect(light).toContain("90%");
+  });
+
   it("scopes one variant, including the tokens Tailwind derives from -val variables", () => {
     const theme = BUILTIN_THEMES[0]!;
     const dark = scopeVariables(theme, "dark");

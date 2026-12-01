@@ -8,6 +8,9 @@
   --color-secondary: var(--color-secondary-val);
   --color-background: var(--color-background-val);
   --color-surface: var(--color-surface-val);
+  /* Fallback is the default dark theme's mix, replaced at runtime by
+     themes.ts; it only paints before the theme loads. */
+  --color-surface-variant: var(--color-surface-variant-val, #4c4e50);
   --color-surface-container-low: var(--color-surface-container-low-val);
   --color-surface-container: var(--color-surface-container-val);
   --color-surface-container-high: var(--color-surface-container-high-val);
@@ -210,11 +213,42 @@
 
 /* The glass theme is an explicit choice, so it wins over the OS
    reduced-transparency preference: the user asked for frosted surfaces.
-   Battery saver still forces them solid (below). */
-html.glass-theme .glass {
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
-  background-color: color-mix(in srgb, var(--color-surface) 72%, transparent);
+   Battery saver still forces them solid (below).
+   The frost follows the Android navigation pill (GlideNavigationBar +
+   MorpheGlass): the pill blurs the backdrop, then tints it with its
+   surfaceVariant fill — 0.22 dark / 0.45 light over the background, the
+   tint itself at 0.40 — and rims it with a 1 dp outline border at 0.40
+   dark / 0.60 light. No saturation boost, no drop shadow: the pill has
+   neither. The nested mix is that recipe in CSS: the inner mix is the
+   tint composited over the background, the outer mix is the 0.40 tint
+   over the blurred backdrop. The pill's inherited blur radius sits in
+   the 12–18 px range (Haze's 20–30 dp default), so the 16 px blur stays.
+   Sticky strips frost with the same recipe instead of painting opaque. */
+html.glass-theme .glass,
+html.glass-theme .title-bar,
+html.glass-theme .sticky.bg-background {
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  background-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--color-surface-variant) 22%, var(--color-background)) 40%,
+    transparent
+  );
+  border-color: color-mix(in srgb, var(--color-outline-variant) 40%, transparent);
+  box-shadow: none;
+}
+
+/* Light themes thin the pill's fill further, from its own numbers
+   (0.45 over the background), and the rim goes to 0.60. */
+html[data-theme-variant="light"].glass-theme .glass,
+html[data-theme-variant="light"].glass-theme .title-bar,
+html[data-theme-variant="light"].glass-theme .sticky.bg-background {
+  background-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--color-surface-variant) 45%, var(--color-background)) 40%,
+    transparent
+  );
+  border-color: color-mix(in srgb, var(--color-outline-variant) 60%, transparent);
 }
 
 /* Glass theme: the app shell goes transparent so the native backdrop (Mica
@@ -232,15 +266,6 @@ html.glass-theme .app-root,
 html.glass-theme .app-shell,
 html.glass-theme .page-scroll > * {
   background-color: transparent;
-}
-
-/* Sticky strips float over scrolling content: under glass they frost like
-   every other .glass surface instead of painting opaque. */
-html.glass-theme .title-bar,
-html.glass-theme .sticky.bg-background {
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
-  background-color: color-mix(in srgb, var(--color-surface) 72%, transparent);
 }
 
 /* Battery saver forces the same solid surfaces as reduced transparency. */
