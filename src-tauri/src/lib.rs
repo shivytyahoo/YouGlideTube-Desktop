@@ -147,9 +147,8 @@ use commands::youtube::{
     get_subscription_rotation_feed, get_subscription_rss_feed, get_unplayable_video_ids,
     get_video_category, get_video_details, get_video_metadata, get_video_storyboard, like_comment,
     like_post, parse_subscription_export, post_author_channel_id, resolve_channel_id,
-    scan_subscription_collaborations, update_comment,
-    search_videos, send_live_chat_message, stream_subscription_rss_feed,
-    submit_sponsorblock_segment,
+    scan_subscription_collaborations, search_videos, send_live_chat_message,
+    stream_subscription_rss_feed, submit_sponsorblock_segment, update_comment,
 };
 use services::discord_presence::DiscordPresence;
 use services::music_service::MusicService;

@@ -81,7 +81,10 @@ pub(crate) struct PendingNotification {
 
 /// The entries a check may post as system notifications: the first `limit`,
 /// the rest landing in the inbox only.
-fn toast_entries<'a>(pending: &'a [PendingNotification], limit: usize) -> &'a [PendingNotification] {
+fn toast_entries<'a>(
+    pending: &'a [PendingNotification],
+    limit: usize,
+) -> &'a [PendingNotification] {
     let count = pending.len().min(limit);
     &pending[..count]
 }
@@ -536,8 +539,7 @@ mod tests {
 
     #[test]
     fn only_the_first_entries_may_post_a_native_toast() {
-        let entries: Vec<PendingNotification> =
-            (0..9).map(|i| pending(&format!("v{i}"))).collect();
+        let entries: Vec<PendingNotification> = (0..9).map(|i| pending(&format!("v{i}"))).collect();
         assert_eq!(toast_entries(&entries, 5).len(), 5);
         assert_eq!(toast_entries(&entries, 5)[4].video_id, "v4");
         assert_eq!(toast_entries(&entries, 20).len(), 9);

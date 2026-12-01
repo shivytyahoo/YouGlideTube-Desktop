@@ -641,8 +641,7 @@ struct EditOffer {
 /// Matched by structure, never by label.
 fn edit_of(nav: &Value) -> Option<EditOffer> {
     let root = unwrap_command(nav)?;
-    let dialog = root["updateCommentDialogEndpoint"]["dialog"]["commentDialogRenderer"]
-        .as_object();
+    let dialog = root["updateCommentDialogEndpoint"]["dialog"]["commentDialogRenderer"].as_object();
     if let Some(dialog) = dialog {
         let button = &dialog["submitButton"]["buttonRenderer"];
         let offer = replay_write(
@@ -658,9 +657,8 @@ fn edit_of(nav: &Value) -> Option<EditOffer> {
             editable_text: text_of(&dialog["editableText"]),
         });
     }
-    let dialog =
-        root["updateCommentReplyDialogEndpoint"]["dialog"]["commentReplyDialogRenderer"]
-            .as_object()?;
+    let dialog = root["updateCommentReplyDialogEndpoint"]["dialog"]["commentReplyDialogRenderer"]
+        .as_object()?;
     let button = &dialog["replyButton"]["buttonRenderer"];
     let offer = replay_write(
         button_command(button)?,
@@ -1149,8 +1147,7 @@ impl InnertubeClient {
         let params = update_params.trim();
         if params.is_empty() {
             return Err(AppError::Validation(
-                "This comment has no edit to save with — open the comments again."
-                    .to_string(),
+                "This comment has no edit to save with — open the comments again.".to_string(),
             ));
         }
         let text = comment_text.trim();

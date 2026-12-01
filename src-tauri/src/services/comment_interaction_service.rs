@@ -121,10 +121,7 @@ async fn save_check_state(
 #[must_use]
 pub(crate) fn parse_relative_published_time(text: &str, now_ms: i64) -> i64 {
     let trimmed = text.trim();
-    let trimmed = trimmed
-        .strip_prefix("Streamed ")
-        .unwrap_or(trimmed)
-        .trim();
+    let trimmed = trimmed.strip_prefix("Streamed ").unwrap_or(trimmed).trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("just now") {
         return now_ms;
     }

@@ -110,14 +110,11 @@ fn walk(node: &Value, acc: &mut InboxAccumulator) {
             }
             if acc.reported_unseen_count.is_none() {
                 for key in ["unseenCount", "notificationCount"] {
-                    if let Some(count) = map
-                        .get(key)
-                        .and_then(|value| {
-                            value
-                                .as_i64()
-                                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-                        })
-                    {
+                    if let Some(count) = map.get(key).and_then(|value| {
+                        value
+                            .as_i64()
+                            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+                    }) {
                         acc.reported_unseen_count = Some(count);
                         break;
                     }
@@ -166,9 +163,7 @@ pub fn parse_notifications_inbox_page(response: &Value) -> NotificationsInboxPag
 /// One `notificationRenderer`, fully described — or `None` when any of
 /// actor, action or target is missing.
 fn parse_notification_renderer(renderer: &Value) -> Option<CommentInteractionItem> {
-    let message = text_of(&renderer["shortMessage"])?
-        .trim()
-        .to_string();
+    let message = text_of(&renderer["shortMessage"])?.trim().to_string();
     if message.is_empty() {
         return None;
     }
@@ -189,17 +184,12 @@ fn parse_notification_renderer(renderer: &Value) -> Option<CommentInteractionIte
         .filter(|id| !id.is_empty())
         .map(ToOwned::to_owned)
         .or_else(|| url.and_then(|url| extract_query_param(url, "v")));
-    let target_post_id = url
-        .and_then(extract_post_id_from_url)
-        .or_else(|| {
-            let browse_id = browse_endpoint["browseId"].as_str();
-            let params = browse_endpoint["params"].as_str()?;
-            (browse_id == Some("FEpost_detail") && params.starts_with("Ug"))
-                .then(|| params.to_string())
-        });
-    if target_video_id
-        .as_deref()
-        .is_none_or(str::is_empty)
+    let target_post_id = url.and_then(extract_post_id_from_url).or_else(|| {
+        let browse_id = browse_endpoint["browseId"].as_str();
+        let params = browse_endpoint["params"].as_str()?;
+        (browse_id == Some("FEpost_detail") && params.starts_with("Ug")).then(|| params.to_string())
+    });
+    if target_video_id.as_deref().is_none_or(str::is_empty)
         && target_post_id.as_deref().is_none_or(str::is_empty)
     {
         return None;
@@ -316,9 +306,7 @@ fn find_key_string(node: &Value, key: &str) -> Option<String> {
             }
             map.values().find_map(|value| find_key_string(value, key))
         }
-        Value::Array(items) => items
-            .iter()
-            .find_map(|value| find_key_string(value, key)),
+        Value::Array(items) => items.iter().find_map(|value| find_key_string(value, key)),
         _ => None,
     }
 }
@@ -578,8 +566,10 @@ mod tests {
 
     #[test]
     fn the_fallback_id_is_stable_and_identifies_the_interaction() {
-        let first = parse_notifications_inbox_page(&json!({ "contents": [ post_like_renderer() ] }));
-        let second = parse_notifications_inbox_page(&json!({ "contents": [ post_like_renderer() ] }));
+        let first =
+            parse_notifications_inbox_page(&json!({ "contents": [ post_like_renderer() ] }));
+        let second =
+            parse_notifications_inbox_page(&json!({ "contents": [ post_like_renderer() ] }));
         let first_id = &first.items[0].notification_id;
         let second_id = &second.items[0].notification_id;
         assert_eq!(first_id, second_id);
