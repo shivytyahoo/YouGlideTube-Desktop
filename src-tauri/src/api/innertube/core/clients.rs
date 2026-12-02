@@ -12,7 +12,13 @@
 //! Mirrors `Prism_Mobile`'s `YouTubeClient.kt`, including its
 //! [`AttestationPlatform`] gate — see that type for why it is load-bearing.
 
+use rand::TryRng;
+use rand::rngs::SysRng;
 use serde_json::{Value, json};
+
+/// The alphabet a fresh VISIONOS request token is drawn from.
+const REQUEST_TOKEN_ALPHABET: &[u8; 62] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 /// Signature timestamp sent in `playbackContext.contentPlaybackContext` when the
 /// live value cannot be read.
@@ -96,6 +102,25 @@ pub struct YouTubeClient {
 }
 
 impl YouTubeClient {
+    /// The version this client presents right now. Only WEB is ever refreshed
+    /// from the site; every other client presents its frozen registry value,
+    /// so the context and the headers can never disagree about the build.
+    #[must_use]
+    pub fn effective_version(&self) -> &str {
+        if self.name == "WEB" {
+            super::client_version::web_version()
+        } else {
+            self.version
+        }
+    }
+
+    /// Whether this is the VISIONOS client, whose player requests carry a
+    /// fresh request token (see `player_body`).
+    #[must_use]
+    pub fn is_visionos(&self) -> bool {
+        self.name == "VISIONOS"
+    }
+
     /// Build the `context` object for this client.
     ///
     /// `gl` overrides the region for a request that names its own; everything else
@@ -127,7 +152,7 @@ impl YouTubeClient {
     pub fn context_in(&self, visitor_data: Option<&str>, gl: Option<&str>, hl: &str) -> Value {
         let mut client = json!({
             "clientName": self.name,
-            "clientVersion": self.version,
+            "clientVersion": self.effective_version(),
             "hl": hl,
             "gl": gl.unwrap_or("US"),
             // Times YouTube writes out ("Scheduled for 7:00 PM") are rendered in
@@ -165,6 +190,10 @@ impl YouTubeClient {
     /// `context`. The server silently ignores it inside `context`, which left every
     /// "attested" web request unattested. Callers pass whatever token they hold
     /// and let this decide; that keeps the attestation rule in one place.
+    ///
+    /// VISIONOS requests also carry a fresh 12-character `t`: without it the
+    /// request looks replayed, and the token is minted here so every VISIONOS
+    /// player body gets a new one with no call-site work.
     #[must_use]
     pub fn player_body(
         &self,
@@ -184,6 +213,9 @@ impl YouTubeClient {
             "contentCheckOk": true,
             "racyCheckOk": true,
         });
+        if self.is_visionos() {
+            body["t"] = json!(new_request_token());
+        }
         if self.accepts_web_po_token()
             && let Some(token) = po_token.filter(|token| !token.is_empty())
         {
@@ -215,6 +247,26 @@ impl YouTubeClient {
         self.use_signature_timestamp
             .then_some(DEFAULT_SIGNATURE_TIMESTAMP)
     }
+}
+
+/// A fresh 12-character alphanumeric request token, as a VISIONOS player
+/// request carries one. Pure randomness — no network, no state — so minting
+/// one costs nothing per request.
+#[must_use]
+pub fn new_request_token() -> String {
+    let mut bytes = [0u8; 12];
+    if SysRng.try_fill_bytes(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        bytes.copy_from_slice(&nanos.to_le_bytes()[..12]);
+    }
+    bytes
+        .iter()
+        .map(|byte| {
+            char::from(REQUEST_TOKEN_ALPHABET[usize::from(byte) % REQUEST_TOKEN_ALPHABET.len()])
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -574,6 +626,53 @@ pub fn by_name(name: &str) -> Option<&'static YouTubeClient> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visionos_player_body_carries_a_fresh_request_token() {
+        let first = VISIONOS.player_body("vid", None, None);
+        let second = VISIONOS.player_body("vid", None, None);
+        for body in [&first, &second] {
+            let token = body["t"].as_str().expect("VISIONOS body carries t");
+            assert_eq!(token.len(), 12);
+            assert!(token.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        }
+        assert_ne!(first["t"], second["t"], "a new token per request");
+    }
+
+    #[test]
+    fn only_visionos_player_bodies_carry_a_request_token() {
+        for client in [&ANDROID_VR, &IOS, &WEB, &TV_TIZEN, &ANDROID] {
+            assert!(
+                client.player_body("vid", None, None).get("t").is_none(),
+                "{} must not carry t",
+                client.name
+            );
+        }
+    }
+
+    #[test]
+    fn request_tokens_are_twelve_alphanumeric_characters() {
+        let token = new_request_token();
+        assert_eq!(token.len(), 12);
+        assert!(token.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn the_context_and_the_effective_version_agree() {
+        // The one invariant the registry exists for: a request can never
+        // claim to be one build in its context and another in its headers.
+        // (A live version refreshed by another test is fine here — the
+        // context must match whatever the client presents right now.)
+        assert_eq!(
+            WEB.context(None, None)["client"]["clientVersion"].as_str(),
+            Some(WEB.effective_version())
+        );
+        assert_eq!(VISIONOS.effective_version(), VISIONOS.version);
+        assert_eq!(
+            VISIONOS.context(None, None)["client"]["clientVersion"],
+            VISIONOS.version
+        );
+    }
 
     #[test]
     fn login_supported_mirrors_android() {

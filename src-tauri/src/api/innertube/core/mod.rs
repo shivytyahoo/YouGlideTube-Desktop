@@ -1,4 +1,5 @@
 pub mod botguard;
+pub(crate) mod client_version;
 pub mod clients;
 pub mod context;
 pub mod gate_tracker;

@@ -96,8 +96,24 @@ impl InnertubeClient {
         payload: &mut Value,
         referer: Option<&str>,
     ) -> Result<Value, TransportError> {
+        self.post_player_raw_on(&self.playback_client, client, payload, referer)
+            .await
+    }
+
+    /// [`Self::post_player_raw`] on a caller-supplied connection pool. The
+    /// retry after a bot wall sends on a freshly built client (see
+    /// [`Self::fresh_client_for_wall_retry`]) so it opens new connections —
+    /// through the flipped family resolver — instead of reusing a pooled one
+    /// from before the wall.
+    pub(crate) async fn post_player_raw_on(
+        &self,
+        http: &reqwest::Client,
+        client: &YouTubeClient,
+        payload: &mut Value,
+        referer: Option<&str>,
+    ) -> Result<Value, TransportError> {
         self.post_via_raw(
-            &self.playback_client,
+            http,
             Host::Www,
             "player",
             client,
@@ -107,6 +123,16 @@ impl InnertubeClient {
             &[],
         )
         .await
+    }
+
+    /// A client built fresh for one retry after a bot wall: a new pool, so the
+    /// retry's connections are new (and resolve through the flipped family
+    /// resolver) instead of pooled ones from before the wall. Built through
+    /// the same builder as the shared clients, so proxy and IPv4 settings
+    /// apply.
+    #[must_use]
+    pub(crate) fn fresh_client_for_wall_retry() -> reqwest::Client {
+        super::super::build_http_client()
     }
 
     /// The signed-in headers for a request as `client`: `None` when signed out,
@@ -206,7 +232,7 @@ impl InnertubeClient {
             extra_query,
             extra_headers,
         };
-        let added = if payload.get("context").is_some() {
+        let mut added = if payload.get("context").is_some() {
             false
         } else {
             let visitor = self.fetch_visitor_data().await;
@@ -227,7 +253,21 @@ impl InnertubeClient {
             };
             ensure_context(payload, client, visitor.as_deref(), &language, &country)
         };
-        let visitor = body_visitor(payload).map(ToOwned::to_owned);
+        // A player body built elsewhere can arrive with a context but no
+        // visitor (a caller that never asked for one); the identity in use,
+        // when there is one, belongs on it. Only the in-memory identity is
+        // consulted, so this adds no request and no wait — and when there is
+        // no identity at all the payload is left as the caller built it.
+        let mut visitor = body_visitor(payload).map(ToOwned::to_owned);
+        if endpoint == "player" && visitor.is_none() {
+            if let Some(current) = self.identity.current() {
+                if let Some(client) = payload["context"]["client"].as_object_mut() {
+                    client.insert("visitorData".to_string(), Value::String(current.clone()));
+                    visitor = Some(current);
+                    added = true;
+                }
+            }
+        }
         // The signed-in headers are computed fresh per call, so sign-in and
         // sign-out take effect on the very next request; `None` keeps the
         // call anonymous — including for clients that never log in.

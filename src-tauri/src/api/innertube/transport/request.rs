@@ -75,7 +75,10 @@ impl RequestSpec<'_> {
         let mut headers = vec![
             ("User-Agent", self.client.user_agent.to_string()),
             ("X-YouTube-Client-Name", self.client.client_id.to_string()),
-            ("X-YouTube-Client-Version", self.client.version.to_string()),
+            (
+                "X-YouTube-Client-Version",
+                self.client.effective_version().to_string(),
+            ),
             ("X-Goog-Api-Format-Version", "1".to_string()),
             ("Origin", origin.to_string()),
             ("X-Origin", origin.to_string()),
@@ -183,6 +186,30 @@ mod tests {
             assert_eq!(header(&headers, "X-Origin"), Some(host.origin()));
             assert_eq!(header(&headers, "Referer"), Some(host.referer()));
             assert_eq!(header(&headers, "X-Goog-Visitor-Id"), Some("visitor-1"));
+        }
+    }
+
+    #[test]
+    fn the_version_header_matches_the_context_version() {
+        // The header must name the build the context names, including once
+        // the live WEB version has refreshed past the frozen one.
+        for client in [&WEB, &VISIONOS, &WEB_REMIX] {
+            let spec = RequestSpec {
+                host: Host::Www,
+                endpoint: "player",
+                client,
+                referer: None,
+                extra_query: None,
+                extra_headers: &[],
+            };
+            assert_eq!(
+                header(&spec.headers(None, None), "X-YouTube-Client-Version"),
+                Some(client.effective_version())
+            );
+            assert_eq!(
+                client.context(None, None)["client"]["clientVersion"].as_str(),
+                Some(client.effective_version())
+            );
         }
     }
 

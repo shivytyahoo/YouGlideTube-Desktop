@@ -89,7 +89,7 @@ import { useSubtitleSettingsSync } from "../../lib/useSubtitleSettingsSync";
 import { openPopoutPlayer } from "../../lib/pipHandoff";
 import { sleepTimerTakesEnd } from "../../lib/useSleepTimerDriver";
 import { usePlaybackStartSpeed } from "../../lib/playbackStartSpeed";
-import { VIDEO_FIT_CLASS } from "../../lib/videoFit";
+import { VIDEO_FIT_CLASS, VIDEO_FIT_SCALE } from "../../lib/videoFit";
 import { ambientShown } from "../../lib/ambient/ambientShown";
 import {
   formatPlaybackRate,
@@ -2596,6 +2596,9 @@ export const Player: React.FC<PlayerProps> = ({
   // The root stays unclipped so the glow can leave it; what it used to clip lives in the content wrapper.
   const fillsTallerSlot =
     !isPipMode && !isFullscreen && adaptiveFrameAspect(videoFit, videoAspect, adaptiveEnabled, isTheaterSurface) !== null;
+  // The magnification lives on the video itself so it applies in every path —
+  // watch, theater, full screen and the mini player — with no per-path copy.
+  const videoFitScale = VIDEO_FIT_SCALE[videoFit];
   const playerRootClasses = cx(
     "relative w-full outline-none",
     fillsTallerSlot ? "h-full" : "aspect-video",
@@ -2708,7 +2711,10 @@ export const Player: React.FC<PlayerProps> = ({
             setPlaybackDesired(false);
           }
         }}
-        className={cx("relative z-10 h-full w-full", VIDEO_FIT_CLASS[isPipMode ? "fit" : videoFit], showsSpherical && "opacity-0")}
+        className={cx("relative z-10 h-full w-full", VIDEO_FIT_CLASS[videoFit], showsSpherical && "opacity-0")}
+        // The mini player used to force Fit here, so the setting never reached
+        // it; the frame's fixed 16:9 shape is what Fill and Zoom work against.
+        style={videoFitScale === 1 ? undefined : { transform: `scale(${videoFitScale})` }}
       />
       {showsSpherical && (
         <SphericalView

@@ -12,8 +12,8 @@
 //! The challenge comes from the youtube.com homepage first (see
 //! [`super::homepage_challenge`]): Android measured that tokens minted from the
 //! legacy WAA `Create` challenge are refused for WEB/MWEB sessions, so the page
-//! tries the homepage challenge and only falls back to `Waa/Create` when no
-//! homepage challenge is available.
+//! tries the homepage challenge, then the tv_config challenge, and only falls
+//! back to `Waa/Create` when neither is available.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -33,46 +33,85 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(15);
 /// (~12h); six hours here leaves margin against a rotated program.
 const CHALLENGE_TTL: Duration = Duration::from_secs(6 * 3600);
 
-static CHALLENGE_CACHE: OnceLock<Mutex<Option<(HomepageChallengeData, Instant)>>> = OnceLock::new();
+static CHALLENGE_CACHE: OnceLock<Mutex<Option<(HomepageChallengeData, Instant, ChallengeSource)>>> =
+    OnceLock::new();
 
-fn challenge_cache() -> &'static Mutex<Option<(HomepageChallengeData, Instant)>> {
+fn challenge_cache() -> &'static Mutex<Option<(HomepageChallengeData, Instant, ChallengeSource)>> {
     CHALLENGE_CACHE.get_or_init(|| Mutex::new(None))
 }
 
-/// The cached homepage challenge as the JSON the mint page fetches from
-/// `/potchallenge`: `{"challenge": {...}, "ytcfg": "..."|null}`. `None` when
-/// no fresh challenge is cached — the page then falls back to the legacy
-/// WAA `Create` challenge.
+/// Which endpoint the cached challenge came from. The mint page reports it
+/// back so a refused token can be traced to its challenge source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeSource {
+    Homepage,
+    TvConfig,
+}
+
+impl ChallengeSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            ChallengeSource::Homepage => "homepage",
+            ChallengeSource::TvConfig => "tv_config",
+        }
+    }
+}
+
+/// The cached challenge as the JSON the mint page fetches from
+/// `/potchallenge`: `{"challenge": {...}, "ytcfg": "..."|null,
+/// "source": "homepage"|"tv_config"}`. `None` when no fresh challenge is
+/// cached — the page then falls back to the legacy WAA `Create` challenge.
 pub(crate) fn cached_challenge_json() -> Option<String> {
     let cached = challenge_cache().lock().ok()?;
-    let (data, fetched_at) = cached.as_ref()?;
+    let (data, fetched_at, source) = cached.as_ref()?;
     if fetched_at.elapsed() > CHALLENGE_TTL {
         return None;
     }
+    challenge_response_json(data, *source)
+}
+
+/// The `/potchallenge` body for a cached challenge. Pure so the source
+/// labelling is unit-tested without a network.
+fn challenge_response_json(
+    data: &HomepageChallengeData,
+    source: ChallengeSource,
+) -> Option<String> {
     let challenge: serde_json::Value = serde_json::from_str(&data.challenge_json).ok()?;
     serde_json::to_string(&serde_json::json!({
         "challenge": challenge,
         "ytcfg": data.ytcfg,
+        "source": source.as_str(),
     }))
     .ok()
 }
 
-/// Fetch the homepage challenge into the cache unless a fresh one is already
-/// there. Best-effort: a failed fetch just leaves the legacy path in place.
-async fn ensure_homepage_challenge() {
+fn store_challenge(data: HomepageChallengeData, source: ChallengeSource) {
+    if let Ok(mut cached) = challenge_cache().lock() {
+        *cached = Some((data, Instant::now(), source));
+    }
+}
+
+/// Fetch a challenge into the cache unless a fresh one is already there:
+/// homepage first, tv_config when the homepage has none. Best-effort: a
+/// failed fetch just leaves the legacy path in place. Only ever runs from
+/// [`mint`], which itself only runs for the web clients on the fallback path
+/// — a fast client that already plays never pays for either fetch.
+async fn ensure_challenge() {
     let fresh = challenge_cache()
         .lock()
         .map(|cached| {
-            matches!(cached.as_ref(), Some((_, fetched_at)) if fetched_at.elapsed() <= CHALLENGE_TTL)
+            matches!(cached.as_ref(), Some((_, fetched_at, _)) if fetched_at.elapsed() <= CHALLENGE_TTL)
         })
         .unwrap_or(false);
     if fresh {
         return;
     }
     if let Some(data) = super::homepage_challenge::fetch_homepage_challenge().await {
-        if let Ok(mut cached) = challenge_cache().lock() {
-            *cached = Some((data, Instant::now()));
-        }
+        store_challenge(data, ChallengeSource::Homepage);
+        return;
+    }
+    if let Some(data) = super::homepage_challenge::fetch_tv_config_challenge().await {
+        store_challenge(data, ChallengeSource::TvConfig);
     }
 }
 
@@ -87,10 +126,10 @@ pub struct PotResult {
 /// Returns `None` if there is no GUI app handle, the proxy isn't up, or the mint
 /// times out — the caller then falls back to the headless sidecar.
 pub async fn mint(content_binding: &str) -> Option<PotResult> {
-    // Warm the homepage challenge first: the mint page tries it before the
-    // legacy WAA Create flow. Cached process-wide, so this fetch runs at most
-    // once per session.
-    ensure_homepage_challenge().await;
+    // Warm the BotGuard challenge first: the mint page tries the homepage
+    // challenge, then tv_config, then the legacy WAA Create flow. Cached
+    // process-wide, so these fetches run at most once per session.
+    ensure_challenge().await;
     let result = super::hidden_webview::run(
         "youglidetube-pot-minter",
         "/potmint",
@@ -123,8 +162,9 @@ pub async fn mint(content_binding: &str) -> Option<PotResult> {
 /// the proxy. Its `<meta>` CSP permits `eval` (BotGuard is an interpreter) and the
 /// CORS-permissive WAA endpoints. The challenge comes from the youtube.com
 /// homepage first (`/potchallenge`, served from Rust): its `ytcfg` is injected
-/// as `yt.config_` so BotGuard sees the `EVENT_ID`, and only when no homepage
-/// challenge is available does the page fall back to the legacy `Waa/Create`
+/// as `yt.config_` so BotGuard sees the `EVENT_ID`; when no homepage challenge
+/// is cached the same endpoint serves the tv_config challenge instead, and only
+/// when neither is available does the page fall back to the legacy `Waa/Create`
 /// challenge (whose tokens YouTube refuses for WEB/MWEB sessions).
 pub const MINT_PAGE_HTML: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8">
@@ -184,11 +224,12 @@ pub const MINT_PAGE_HTML: &str = r#"<!doctype html>
     return { po: u8ToB64url(rawPo), ttl: ttl };
   }
 
-  // The homepage challenge (see homepage_challenge.rs): the challenge the
-  // page's ytcfg came with, so BotGuard sees the EVENT_ID it reads from
-  // yt.config_. One attempt only — a stale challenge will not heal by
-  // retrying, and the legacy flow below is the fallback. Null when no
-  // homepage challenge is cached.
+  // The homepage challenge (see homepage_challenge.rs), or the tv_config
+  // challenge when the homepage had none: the challenge the page's ytcfg
+  // came with, so BotGuard sees the EVENT_ID it reads from yt.config_.
+  // One attempt only — a stale challenge will not heal by retrying, and the
+  // legacy flow below is the fallback. Null when no challenge is cached.
+  // The challenge source rides along so the token can be traced to it.
   async function v4attempt() {
     var r = await fetch('/potchallenge');
     if (!r.ok) return null;
@@ -198,7 +239,9 @@ pub const MINT_PAGE_HTML: &str = r#"<!doctype html>
     var interp = cd.interpreterJavascript && cd.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue;
     if (!interp) throw new Error('no interpreter');
     if (ch.ytcfg) { window.yt = { config_: JSON.parse(ch.ytcfg) }; }
-    return runVm(interp, cd.program, cd.globalName);
+    var res = await runVm(interp, cd.program, cd.globalName);
+    res.source = ch.source || 'homepage';
+    return res;
   }
 
   async function legacyAttempt() {
@@ -224,7 +267,7 @@ pub const MINT_PAGE_HTML: &str = r#"<!doctype html>
 
   (async function () {
     if (!id || !visitorData) { fail('missing params'); return; }
-    try { var v4 = await v4attempt(); if (v4) { ok(v4.po, v4.ttl, 'homepage'); return; } } catch (e) { /* fall through to legacy */ }
+    try { var v4 = await v4attempt(); if (v4) { ok(v4.po, v4.ttl, v4.source || 'homepage'); return; } } catch (e) { /* fall through to legacy */ }
     for (var k = 0; k < 5; k++) {
       try { var res = await legacyAttempt(); ok(res.po, res.ttl, 'legacy'); return; } catch (e) { /* fresh challenge next loop */ }
     }
@@ -232,3 +275,49 @@ pub const MINT_PAGE_HTML: &str = r#"<!doctype html>
   })();
 })();
 </script></body></html>"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn challenge_data(ytcfg: Option<&str>) -> HomepageChallengeData {
+        HomepageChallengeData {
+            challenge_json: r#"{"program":"p1","globalName":"g1"}"#.to_string(),
+            ytcfg: ytcfg.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn challenge_response_labels_its_source() {
+        // The mint page reports the source back with the token, so a refused
+        // token can be traced to homepage, tv_config, or legacy.
+        let homepage = challenge_response_json(
+            &challenge_data(Some(r#"{"EVENT_ID":"evt1"}"#)),
+            ChallengeSource::Homepage,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&homepage).unwrap();
+        assert_eq!(value["source"].as_str(), Some("homepage"));
+        assert_eq!(value["challenge"]["program"].as_str(), Some("p1"));
+        assert!(value["ytcfg"].as_str().unwrap().contains("evt1"));
+
+        let tv_config =
+            challenge_response_json(&challenge_data(None), ChallengeSource::TvConfig).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&tv_config).unwrap();
+        assert_eq!(value["source"].as_str(), Some("tv_config"));
+        assert_eq!(value["challenge"]["globalName"].as_str(), Some("g1"));
+        assert!(value["ytcfg"].is_null());
+    }
+
+    #[test]
+    fn challenge_response_rejects_a_broken_challenge() {
+        let broken = HomepageChallengeData {
+            challenge_json: "not json".to_string(),
+            ytcfg: None,
+        };
+        assert_eq!(
+            challenge_response_json(&broken, ChallengeSource::Homepage),
+            None
+        );
+    }
+}

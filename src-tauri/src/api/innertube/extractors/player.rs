@@ -63,12 +63,16 @@ const WEB_PLAYER_TIMEOUT: Duration = Duration::from_secs(10);
 ///    it the answer is a bot wall.
 /// 2. `IOS_PRODUCER`: the same plain direct links, H.264 and AAC only (up to
 ///    1080p). It serves videos VISIONOS refuses, so it goes right after it.
-/// 3. `MWEB`, then `WEB`: a `BotGuard` token on the request buys a SABR session, which
+/// 3. `ANDROID_KIDS`, as an explicit step rather than a rung of this array:
+///    it serves the label and kids videos the app clients refuse, on direct
+///    URLs with no token mint, and it must never run before the fast clients
+///    above have refused.
+/// 4. `MWEB`, then `WEB`: a `BotGuard` token on the request buys a SABR session, which
 ///    is playable once its endpoint's `n` is solved from the player script.
-/// 4. The `ANDROID_VR` builds, newest first: unattested direct URLs that still
+/// 5. The `ANDROID_VR` builds, newest first: unattested direct URLs that still
 ///    answer some videos the others are walled on, though googlevideo can stop
 ///    serving them partway in.
-/// 5. `ANDROID`: last resort. It usually answers with ciphered formats only, which
+/// 6. `ANDROID`: last resort. It usually answers with ciphered formats only, which
 ///    the playability check below skips without paying for them.
 const PLAYER_CLIENT_LADDER: &[&clients::YouTubeClient] = &[
     &clients::VISIONOS,
@@ -159,6 +163,44 @@ fn record_refusal(
             fresh_identity_walled,
         });
     }
+}
+
+/// Whether the Kids fallback runs before the next client in `remaining`:
+/// every fast direct client has already been tried (none open ahead) and Kids
+/// itself is not demoted. It is not a rung of the ladder array — it must
+/// never run before the fast clients — and the live-manifest walk never
+/// reaches it: that walk asks only for a manifest, which Kids never carries.
+fn kids_step_due(
+    remaining: &[&'static clients::YouTubeClient],
+    gated: impl Fn(&str) -> bool,
+    full_ladder: bool,
+) -> bool {
+    full_ladder && !gated(clients::ANDROID_KIDS.name) && !has_open_fast_client(remaining, &gated)
+}
+
+/// Whether an exhausted walk earns one re-roll and a second pass: every
+/// refusal was a bot wall, so the identity — not the video — is the suspect.
+/// A walk with no refusals at all (timeouts, missing tokens) earns none.
+/// Shared with the music ladder, which follows the same re-roll-last rule.
+pub(crate) fn earns_reroll(refusals: usize, wall_refusals: usize) -> bool {
+    refusals > 0 && wall_refusals == refusals
+}
+
+/// Whether `client` may be asked with `po_token`: a web client is never sent
+/// unattested, so a mint failure skips it instead of falling back to a bare
+/// request.
+fn may_attempt(client: &clients::YouTubeClient, po_token: Option<&str>) -> bool {
+    !client.is_web_sabr() || po_token.is_some_and(|token| !token.is_empty())
+}
+
+/// Whether the response answers for the video asked for: the server
+/// occasionally answers for a different video, and its streams must never
+/// play as a win for the one requested. A response with no video id says
+/// nothing either way, so it passes.
+fn answers_requested_video(response: &Value, video_id: &str) -> bool {
+    response["videoDetails"]["videoId"]
+        .as_str()
+        .is_none_or(|answered| answered == video_id)
 }
 
 /// Direct clients that answer with plain URLs and no attestation: VISIONOS
@@ -1452,11 +1494,9 @@ fn has_pot_param(url: &str) -> bool {
     url.contains("?pot=") || url.contains("&pot=")
 }
 
-/// Append `pot=<token>` to a media URL, percent-encoding the token the way
-/// Android's `Uri.encode` does. A plain append (not a URL re-parse) so the
-/// rest of the URL is byte-identical to what the server sent.
-fn append_pot_param(url: &str, token: &str) -> String {
-    let separator = if url.contains('?') { "&" } else { "?" };
+/// Percent-encode a poToken the way `Uri.encode` does: unreserved marks
+/// pass through, everything else is `%XX`.
+fn encode_po_token(token: &str) -> String {
     let mut encoded = String::with_capacity(token.len());
     for ch in token.chars() {
         if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' || ch == '~' {
@@ -1465,7 +1505,32 @@ fn append_pot_param(url: &str, token: &str) -> String {
             encoded.push_str(&format!("%{:02X}", ch as u32));
         }
     }
-    format!("{url}{separator}pot={encoded}")
+    encoded
+}
+
+/// Append `pot=<token>` to a media URL, percent-encoding the token the way
+/// Android's `Uri.encode` does. A plain append (not a URL re-parse) so the
+/// rest of the URL is byte-identical to what the server sent.
+fn append_pot_param(url: &str, token: &str) -> String {
+    let separator = if url.contains('?') { "&" } else { "?" };
+    format!("{url}{separator}pot={}", encode_po_token(token))
+}
+
+/// Insert a `/pot/<token>` segment at the end of a manifest URL's path,
+/// immediately before the query string: the manifest fetch is attested on
+/// the path as well as the query, unlike the direct format URLs that take
+/// `?pot=`. A plain splice (not a URL re-parse) so the rest of the URL is
+/// byte-identical to what the server sent. A URL that already carries a
+/// segment, or an empty token, is left alone.
+fn insert_pot_path_segment(url: &str, token: &str) -> String {
+    if token.is_empty() || url.contains("/pot/") {
+        return url.to_string();
+    }
+    let encoded = encode_po_token(token);
+    match url.split_once('?') {
+        Some((path, query)) => format!("{path}/pot/{encoded}?{query}"),
+        None => format!("{url}/pot/{encoded}"),
+    }
 }
 
 // Build the frontend-facing `SabrStreamInfo` and the internal session
@@ -1975,7 +2040,7 @@ impl InnertubeClient {
                 .filter(|client| !is_gated(client.name))
             {
                 if let ClientOutcome::Won(attempt) = self
-                    .attempt_client(video_id, client, visitor_data.as_deref())
+                    .attempt_client(video_id, client, visitor_data.as_deref(), None)
                     .await
                 {
                     return Some(attempt);
@@ -1998,12 +2063,13 @@ impl InnertubeClient {
     /// Walk `ladder` in order, returning the first client that answers with
     /// streams the app can fetch.
     ///
-    /// The first bot wall gets one retry of that client under a freshly issued
-    /// visitor identity, which every later client then inherits: a stale or
-    /// flagged visitorData walls every client alike, so walking on with it only
-    /// spends the ladder. A content-level refusal (region, privacy, membership,
-    /// age, removal) ends the walk at once and is recorded in
-    /// `deferred_restriction`, so the caller surfaces that specific reason
+    /// A re-roll is the last resort, not the first reaction: the walk runs
+    /// the whole ladder first — fast clients, then Kids, then the SABR-vs-Tizen
+    /// race, then the VR builds and Android — and only when every refusal in
+    /// the pass was a bot wall does it mint one fresh visitor identity (within
+    /// the re-roll budget) and walk once more. A content-level refusal (region,
+    /// privacy, membership, age, removal) ends the walk at once and is recorded
+    /// in `deferred_restriction`, so the caller surfaces that specific reason
     /// instead of a generic failure.
     async fn try_player_ladder(
         &self,
@@ -2013,43 +2079,91 @@ impl InnertubeClient {
         deferred_restriction: &mut Option<LadderReport>,
     ) -> Option<PlayerAttempt> {
         let mut visitor_data = visitor_data;
-        let mut identity_refreshed = false;
-        let mut fresh_identity_walled = false;
+        let mut rerolled = false;
+        // Built only for the retry walk, once the wall is known: a fresh
+        // pool, so the retry opens new connections instead of reusing pooled
+        // ones from before the wall.
+        let mut fresh_http: Option<reqwest::Client> = None;
+        loop {
+            let (attempt, all_walled) = self
+                .walk_ladder_once(
+                    video_id,
+                    ladder,
+                    visitor_data.as_deref(),
+                    deferred_restriction,
+                    rerolled,
+                    fresh_http.as_ref(),
+                )
+                .await;
+            if attempt.is_some() {
+                return attempt;
+            }
+            if rerolled || !all_walled {
+                return None;
+            }
+            let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await else {
+                return None;
+            };
+            info!(video_id = %video_id, "Every client hit a bot wall; retrying the ladder under a fresh visitor identity");
+            // The wall may be the address family the pooled connections
+            // resolve through: flip it for the retry, and send the retry on
+            // the fresh client so its connections resolve flipped.
+            crate::api::ip_family::note_bot_wall();
+            fresh_http = Some(Self::fresh_client_for_wall_retry());
+            visitor_data = Some(fresh);
+            rerolled = true;
+        }
+    }
+
+    /// One pass over `ladder`: fast direct clients first, then the Kids
+    /// fallback, then the SABR-vs-Tizen race for videos every client so far
+    /// refused as unplayable, then the VR builds and Android last.
+    ///
+    /// Returns the win, if any, and whether every refusal in the pass was a
+    /// bot wall — only then is a fresh identity worth a second pass.
+    async fn walk_ladder_once(
+        &self,
+        video_id: &str,
+        ladder: &[&'static clients::YouTubeClient],
+        visitor_data: Option<&str>,
+        deferred_restriction: &mut Option<LadderReport>,
+        fresh_identity_walled: bool,
+        fresh_http: Option<&reqwest::Client>,
+    ) -> (Option<PlayerAttempt>, bool) {
         // Every refusal so far was the video itself being refused, not the
         // viewer: the race below only runs for such videos (the Android app's
         // `allUnplayable`, #69).
         let mut all_refusals_unplayable = true;
+        let mut refusals = 0;
+        let mut wall_refusals = 0;
+        // Kids is not a rung of the ladder: it runs once, as an explicit step
+        // after the fast clients, so it never pays its attempt when one of
+        // them already won.
+        let mut kids_tried = false;
+        // The live-manifest lookup walks a ladder of its own and asks only
+        // for a manifest, which Kids never carries.
+        let full_ladder = ladder.iter().any(|client| client.is_web_sabr());
         // The race consumes the web clients and Tizen, so the walk runs over
         // an index it can advance past them.
         let mut order = walk_order(ladder, is_gated);
         let mut index = 0;
         while index < order.len() {
-            let client = order[index];
-            index += 1;
-            let mut outcome = self
-                .attempt_client(video_id, client, visitor_data.as_deref())
-                .await;
-            if !identity_refreshed
-                && matches!(&outcome, ClientOutcome::Refused(refusal) if is_bot_wall(&refusal.playability))
-            {
-                identity_refreshed = true;
-                if let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await {
-                    info!(video_id = %video_id, client = client.name, "Bot wall; retrying under a fresh visitor identity");
-                    visitor_data = Some(fresh);
-                    outcome = self
-                        .attempt_client(video_id, client, visitor_data.as_deref())
-                        .await;
-                    fresh_identity_walled = matches!(
-                        &outcome,
-                        ClientOutcome::Refused(refusal) if is_bot_wall(&refusal.playability)
-                    );
-                }
+            let client;
+            if !kids_tried && kids_step_due(&order[index..], is_gated, full_ladder) {
+                kids_tried = true;
+                client = &clients::ANDROID_KIDS;
+            } else {
+                client = order[index];
+                index += 1;
             }
+            let outcome = self
+                .attempt_client(video_id, client, visitor_data, fresh_http)
+                .await;
 
             match outcome {
                 ClientOutcome::Won(attempt) => {
                     info!(video_id = %video_id, client = client.name, version = client.version, "Player ladder resolved");
-                    return Some(attempt);
+                    return (Some(attempt), false);
                 }
                 ClientOutcome::Refused(refusal) => {
                     warn!(
@@ -2059,29 +2173,38 @@ impl InnertubeClient {
                         reason = %map_playability_error(&refusal.playability),
                         "Player client refused, trying the next one"
                     );
+                    refusals += 1;
+                    wall_refusals += is_bot_wall(&refusal.playability) as usize;
                     let ends = ends_the_ladder(&refusal);
                     all_refusals_unplayable &= is_unplayable_refusal(&refusal);
                     record_refusal(&mut *deferred_restriction, refusal, fresh_identity_walled);
                     if ends {
-                        return None;
+                        return (None, false);
                     }
-                    if all_refusals_unplayable
+                    // Kids runs before the race: a Kids refusal is still
+                    // ahead of the SABR-vs-Tizen step, so the race waits
+                    // until it has had its turn.
+                    let kids_pending =
+                        !kids_tried && kids_step_due(&order[index..], is_gated, full_ladder);
+                    if !kids_pending
+                        && all_refusals_unplayable
                         && !has_open_fast_client(&order[index..], is_gated)
                         && let Some((web, tizen)) = race_participants(&order[index..], is_gated)
                     {
                         if let Some(winner) = self
                             .race_sabr_vs_tizen(
                                 video_id,
-                                visitor_data.as_deref(),
+                                visitor_data,
                                 &web,
                                 tizen,
                                 &mut *deferred_restriction,
                                 fresh_identity_walled,
+                                fresh_http,
                             )
                             .await
                         {
                             info!(video_id = %video_id, client = winner.client.name, version = winner.client.version, "Player ladder resolved");
-                            return Some(winner);
+                            return (Some(winner), false);
                         }
                         // The race already tried these clients — the guard
                         // above guarantees they are all still ahead of the
@@ -2095,20 +2218,20 @@ impl InnertubeClient {
                 ClientOutcome::Unusable => {}
             }
         }
-        None
+        (None, earns_reroll(refusals, wall_refusals))
     }
 
     /// Try only `clients`, in order, for a forced playback method. No other
     /// client is asked, and a win is never upgraded to SABR: the user picked
     /// this client, so the answer stands as it is.
     ///
-    /// The first bot wall gets the same one retry under a freshly issued
-    /// visitor identity as the ladder walk, retried on the same client — a
-    /// stale visitor walls every client alike, so walking on with it only
-    /// spends the forced list. A content-level refusal (region, privacy,
-    /// membership, age, removal) ends the walk at once. Live broadcasts are
-    /// the one exception to "only this client": the caller still runs the
-    /// live-manifest branch when the forced answer carries no manifest.
+    /// A re-roll is the last resort here too: the forced list is walked whole
+    /// first, and only when every refusal in it was a bot wall is one fresh
+    /// identity minted (within the re-roll budget) and the list walked once
+    /// more. A content-level refusal (region, privacy, membership, age,
+    /// removal) ends the walk at once. Live broadcasts are the one exception
+    /// to "only this client": the caller still runs the live-manifest branch
+    /// when the forced answer carries no manifest.
     async fn try_forced_method(
         &self,
         video_id: &str,
@@ -2117,33 +2240,54 @@ impl InnertubeClient {
         deferred_restriction: &mut Option<LadderReport>,
     ) -> Option<PlayerAttempt> {
         let mut visitor_data = visitor_data;
-        let mut identity_refreshed = false;
-        let mut fresh_identity_walled = false;
-        for client in clients {
-            let mut outcome = self
-                .attempt_client(video_id, client, visitor_data.as_deref())
+        let mut rerolled = false;
+        loop {
+            let (attempt, all_walled) = self
+                .walk_forced_once(
+                    video_id,
+                    clients,
+                    visitor_data.as_deref(),
+                    deferred_restriction,
+                    rerolled,
+                )
                 .await;
-            if !identity_refreshed
-                && matches!(&outcome, ClientOutcome::Refused(refusal) if is_bot_wall(&refusal.playability))
-            {
-                identity_refreshed = true;
-                if let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await {
-                    info!(video_id = %video_id, client = client.name, "Bot wall; retrying forced client under a fresh visitor identity");
-                    visitor_data = Some(fresh);
-                    outcome = self
-                        .attempt_client(video_id, client, visitor_data.as_deref())
-                        .await;
-                    fresh_identity_walled = matches!(
-                        &outcome,
-                        ClientOutcome::Refused(refusal) if is_bot_wall(&refusal.playability)
-                    );
-                }
+            if attempt.is_some() {
+                return attempt;
             }
+            if rerolled || !all_walled {
+                return None;
+            }
+            let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await else {
+                return None;
+            };
+            info!(video_id = %video_id, "Every forced client hit a bot wall; retrying under a fresh visitor identity");
+            visitor_data = Some(fresh);
+            rerolled = true;
+        }
+    }
 
-            match outcome {
+    /// One pass over a forced method's clients, in order.
+    ///
+    /// Returns the win, if any, and whether every refusal in the pass was a
+    /// bot wall — only then is a fresh identity worth a second pass.
+    async fn walk_forced_once(
+        &self,
+        video_id: &str,
+        clients: &[&'static clients::YouTubeClient],
+        visitor_data: Option<&str>,
+        deferred_restriction: &mut Option<LadderReport>,
+        fresh_identity_walled: bool,
+    ) -> (Option<PlayerAttempt>, bool) {
+        let mut refusals = 0;
+        let mut wall_refusals = 0;
+        for client in clients {
+            match self
+                .attempt_client(video_id, client, visitor_data, None)
+                .await
+            {
                 ClientOutcome::Won(attempt) => {
                     info!(video_id = %video_id, client = client.name, version = client.version, "Forced playback method resolved");
-                    return Some(attempt);
+                    return (Some(attempt), false);
                 }
                 ClientOutcome::Refused(refusal) => {
                     warn!(
@@ -2153,16 +2297,18 @@ impl InnertubeClient {
                         reason = %map_playability_error(&refusal.playability),
                         "Forced client refused, trying the next one"
                     );
+                    refusals += 1;
+                    wall_refusals += is_bot_wall(&refusal.playability) as usize;
                     let ends = ends_the_ladder(&refusal);
                     record_refusal(&mut *deferred_restriction, refusal, fresh_identity_walled);
                     if ends {
-                        return None;
+                        return (None, false);
                     }
                 }
                 ClientOutcome::Unusable => {}
             }
         }
-        None
+        (None, earns_reroll(refusals, wall_refusals))
     }
 
     /// Race the web SABR clients against TV_TIZEN for a video every client so
@@ -2184,12 +2330,16 @@ impl InnertubeClient {
         tizen: &'static clients::YouTubeClient,
         deferred_restriction: &mut Option<LadderReport>,
         fresh_identity_walled: bool,
+        fresh_http: Option<&reqwest::Client>,
     ) -> Option<PlayerAttempt> {
         info!(video_id = %video_id, "Fast clients refused UNPLAYABLE; racing SABR against Tizen");
         let sabr = async {
             let mut refusal = None;
             for client in web.iter().copied() {
-                match self.attempt_client(video_id, client, visitor_data).await {
+                match self
+                    .attempt_client(video_id, client, visitor_data, fresh_http)
+                    .await
+                {
                     ClientOutcome::Won(attempt) => return (Some(attempt), None),
                     ClientOutcome::Refused(latest) => refusal = Some(latest),
                     ClientOutcome::Unusable => {}
@@ -2198,7 +2348,10 @@ impl InnertubeClient {
             (None, refusal)
         };
         let tizen_attempt = async {
-            match self.attempt_client(video_id, tizen, visitor_data).await {
+            match self
+                .attempt_client(video_id, tizen, visitor_data, fresh_http)
+                .await
+            {
                 ClientOutcome::Won(attempt) => (Some(attempt), None),
                 ClientOutcome::Refused(refusal) => (None, Some(refusal)),
                 ClientOutcome::Unusable => (None, None),
@@ -2238,6 +2391,7 @@ impl InnertubeClient {
         video_id: &str,
         client: &'static clients::YouTubeClient,
         visitor_data: Option<&str>,
+        fresh_http: Option<&reqwest::Client>,
     ) -> ClientOutcome {
         let web_client = client.is_web_sabr();
         // Web clients are only served with a BotGuard token on the request, bound
@@ -2245,14 +2399,14 @@ impl InnertubeClient {
         // attested by a runtime this app cannot run, and a BotGuard token on those is
         // a claim googlevideo validates and refuses.
         let po_token = if web_client {
-            let Some(token) = generate_po_token(video_id).await else {
-                warn!(video_id = %video_id, client = client.name, "No PO token; skipping web client");
-                return ClientOutcome::Unusable;
-            };
-            Some(token)
+            generate_po_token(video_id).await
         } else {
             None
         };
+        if !may_attempt(client, po_token.as_deref()) {
+            warn!(video_id = %video_id, client = client.name, "No PO token; skipping web client");
+            return ClientOutcome::Unusable;
+        }
 
         let decoder_player = if client.remote_signed {
             let Some(player) = remote_decoder::latest_player().await else {
@@ -2272,6 +2426,7 @@ impl InnertubeClient {
                 po_token.as_deref(),
                 None,
                 cpn.as_deref(),
+                fresh_http,
             )
             .await
         {
@@ -2291,6 +2446,7 @@ impl InnertubeClient {
                         po_token.as_deref(),
                         None,
                         cpn.as_deref(),
+                        fresh_http,
                     )
                     .await
                 {
@@ -2313,6 +2469,7 @@ impl InnertubeClient {
                     po_token.as_deref(),
                     Some(&referer),
                     cpn.as_deref(),
+                    fresh_http,
                 )
                 .await
             {
@@ -2326,6 +2483,18 @@ impl InnertubeClient {
             .unwrap_or_default();
         if !status.eq_ignore_ascii_case("OK") {
             return ClientOutcome::Refused(Refusal::of(&response));
+        }
+
+        // A response for a different video than the one asked for is a gating
+        // signal, not a win: its streams would play the wrong video, so the
+        // client is demoted and the walk moves on.
+        if !answers_requested_video(&response, video_id) {
+            let answered = response["videoDetails"]["videoId"]
+                .as_str()
+                .unwrap_or_default();
+            warn!(video_id = %video_id, answered_video_id = answered, client = client.name, "Player answered for a different video; demoting the client");
+            gate_tracker::gate(client.name);
+            return ClientOutcome::Unusable;
         }
 
         if let Some(player) = decoder_player.as_ref() {
@@ -2404,6 +2573,7 @@ impl InnertubeClient {
         po_token: Option<&str>,
         referer: Option<&str>,
         cpn: Option<&str>,
+        fresh_http: Option<&reqwest::Client>,
     ) -> Result<Value, PlayerRequestFailure> {
         let mut payload = client.player_body(video_id, visitor_data, po_token);
         if client.use_signature_timestamp {
@@ -2455,8 +2625,19 @@ impl InnertubeClient {
         } else {
             PER_CLIENT_TIMEOUT
         };
-        match tokio::time::timeout(budget, self.post_player_raw(client, &mut payload, referer))
-            .await
+        // The wall retry sends on the fresh client, so its connections are
+        // new and resolve through the flipped family resolver; every other
+        // request stays on the shared playback pool.
+        match tokio::time::timeout(budget, async {
+            match fresh_http {
+                Some(http) => {
+                    self.post_player_raw_on(http, client, &mut payload, referer)
+                        .await
+                }
+                None => self.post_player_raw(client, &mut payload, referer).await,
+            }
+        })
+        .await
         {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) => {
@@ -2765,6 +2946,17 @@ impl InnertubeClient {
                     }
                 }
             }
+        }
+
+        // The DASH manifest is fetched as the winning client, and googlevideo
+        // attests the manifest fetch on the path as well as the query: carry
+        // the attempt's token as a `/pot/` segment at the end of the path.
+        // No token for the attempt (a non-web win) means no segment.
+        if let (Some(url), Some(token)) = (
+            dash_manifest_url.as_mut(),
+            po_token_used.as_deref().filter(|token| !token.is_empty()),
+        ) {
+            *url = insert_pot_path_segment(url, token);
         }
 
         let (variants, mut last_stream_error) =
@@ -3509,7 +3701,7 @@ mod ladder_live {
         let mut files = Vec::new();
         for candidate in [&clients::VISIONOS, &clients::TV_TIZEN] {
             let ClientOutcome::Won(attempt) = client
-                .attempt_client(&video_id, candidate, visitor_data.as_deref())
+                .attempt_client(&video_id, candidate, visitor_data.as_deref(), None)
                 .await
             else {
                 panic!("{} did not resolve {video_id}", candidate.name);
@@ -3558,7 +3750,7 @@ mod ladder_live {
         let visitor_data = client.fetch_visitor_data().await;
         for candidate in PLAYER_CLIENT_LADDER {
             let outcome = client
-                .attempt_client(&video_id, candidate, visitor_data.as_deref())
+                .attempt_client(&video_id, candidate, visitor_data.as_deref(), None)
                 .await;
             let verdict = match &outcome {
                 ClientOutcome::Won(_) => "playable".to_string(),
@@ -3957,5 +4149,91 @@ mod video_channel_tests {
             append_pot_param("https://rr1.googlevideo.com/videoplayback", "tok"),
             "https://rr1.googlevideo.com/videoplayback?pot=tok"
         );
+    }
+
+    #[test]
+    fn pot_path_segment_goes_at_the_end_of_the_manifest_path() {
+        assert_eq!(
+            insert_pot_path_segment(
+                "https://rr1.googlevideo.com/videoplayback/manifest.mpd?expire=1&x=2",
+                "tok-en_123"
+            ),
+            "https://rr1.googlevideo.com/videoplayback/manifest.mpd/pot/tok-en_123?expire=1&x=2"
+        );
+        assert_eq!(
+            insert_pot_path_segment(
+                "https://rr1.googlevideo.com/videoplayback/manifest.mpd",
+                "tok"
+            ),
+            "https://rr1.googlevideo.com/videoplayback/manifest.mpd/pot/tok"
+        );
+        // An empty token, or a URL that already carries a segment, is left alone.
+        let bare = "https://rr1.googlevideo.com/videoplayback/manifest.mpd?expire=1";
+        assert_eq!(insert_pot_path_segment(bare, ""), bare);
+        let stamped = "https://rr1.googlevideo.com/x/pot/old?expire=1";
+        assert_eq!(insert_pot_path_segment(stamped, "new"), stamped);
+    }
+}
+
+#[cfg(test)]
+mod ladder_reorder_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn kids_runs_once_the_fast_clients_are_done() {
+        let remaining = [&clients::MWEB, &clients::WEB, &clients::TV_TIZEN];
+        assert!(kids_step_due(&remaining, |_| false, true));
+    }
+
+    #[test]
+    fn kids_waits_while_a_fast_client_is_still_open() {
+        let remaining = [&clients::IOS_PRODUCER, &clients::MWEB, &clients::WEB];
+        assert!(!kids_step_due(&remaining, |_| false, true));
+        // A gated fast client does not hold Kids up.
+        assert!(kids_step_due(
+            &[&clients::VISIONOS, &clients::MWEB],
+            |name| name == "VISIONOS",
+            true
+        ));
+    }
+
+    #[test]
+    fn kids_stays_out_when_demoted_or_off_the_full_ladder() {
+        let remaining = [&clients::MWEB, &clients::WEB];
+        assert!(!kids_step_due(
+            &remaining,
+            |name| name == "ANDROID_KIDS",
+            true
+        ));
+        assert!(!kids_step_due(&remaining, |_| false, false));
+    }
+
+    #[test]
+    fn a_reroll_needs_every_refusal_to_be_a_wall() {
+        assert!(earns_reroll(3, 3));
+        assert!(!earns_reroll(3, 2));
+        assert!(!earns_reroll(0, 0));
+    }
+
+    #[test]
+    fn a_web_client_without_a_token_is_never_asked() {
+        assert!(!may_attempt(&clients::WEB, None));
+        assert!(!may_attempt(&clients::MWEB, Some("")));
+        assert!(may_attempt(&clients::WEB, Some("token")));
+        assert!(may_attempt(&clients::VISIONOS, None));
+        assert!(may_attempt(&clients::ANDROID_KIDS, None));
+    }
+
+    #[test]
+    fn an_answer_for_another_video_is_not_a_win() {
+        let asked = "dQw4w9WgXcQ";
+        let same = json!({ "videoDetails": { "videoId": asked } });
+        assert!(answers_requested_video(&same, asked));
+        let swapped = json!({ "videoDetails": { "videoId": "other_video" } });
+        assert!(!answers_requested_video(&swapped, asked));
+        let silent = json!({ "videoDetails": {} });
+        assert!(answers_requested_video(&silent, asked));
+        assert!(answers_requested_video(&Value::Null, asked));
     }
 }

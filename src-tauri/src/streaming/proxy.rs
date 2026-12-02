@@ -568,9 +568,10 @@ async fn handle_connection(
         )
         .await;
     }
-    // The homepage BotGuard challenge the mint page fetches first (see
-    // webview_pot::cached_challenge_json): 404 when none is cached, and the
-    // page falls back to the legacy WAA Create challenge.
+    // The BotGuard challenge the mint page fetches first (see
+    // webview_pot::cached_challenge_json) — homepage first, tv_config
+    // second: 404 when none is cached, and the page falls back to the
+    // legacy WAA Create challenge.
     if path == "/potchallenge" {
         return match crate::api::innertube::core::webview_pot::cached_challenge_json() {
             Some(json) => {
@@ -583,15 +584,7 @@ async fn handle_connection(
                 )
                 .await
             }
-            None => {
-                write_status_only(
-                    &mut socket,
-                    404,
-                    "Not Found",
-                    "No homepage challenge cached",
-                )
-                .await
-            }
+            None => write_status_only(&mut socket, 404, "Not Found", "No challenge cached").await,
         };
     }
     if path == "/nsolve/player.js" {

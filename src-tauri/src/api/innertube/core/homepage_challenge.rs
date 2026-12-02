@@ -14,10 +14,17 @@
 //! `window.ytAtN({...}).R` challenge from that same page, with the BotGuard
 //! interpreter downloaded from the challenge's `interpreterUrl`.
 //!
-//! Fallback chain mirrors Android: homepage → legacy WAA `Create` (kept in
-//! the mint page; a legacy token beats no token at all). The `/att/get`
-//! middle step is skipped — it carries no page either, so its tokens are
-//! rejected the same way for WEB/MWEB sessions.
+//! Fallback chain mirrors Android: homepage → tv_config → legacy WAA `Create`
+//! (kept in the mint page; a legacy token beats no token at all). The
+//! `/att/get` middle step is skipped — it carries no page either, so its
+//! tokens are rejected the same way for WEB/MWEB sessions.
+//!
+//! The tv_config step fetches `https://www.youtube.com/tv_config
+//! ?action_get_config=true`, whose `challengeParams.R` carries a full
+//! `bgChallenge` (interpreter URL/hash, program, global name) in the same
+//! shape as the homepage's `ytAtN` challenge — verified against a live
+//! response on 2026-12-02 — just without a `ytcfg` to go with it, and with
+//! `clientExperimentsStateBlob` as a JSON array instead of a string.
 
 use std::time::Duration;
 
@@ -26,6 +33,7 @@ use tracing::{debug, warn};
 
 /// The homepage challenge, ready for the mint page: the Android-shaped
 /// challenge-data JSON (interpreter JS included) plus the page's `ytcfg`.
+/// The same shape also carries a tv_config challenge, which has no `ytcfg`.
 #[derive(Debug, Clone)]
 pub struct HomepageChallengeData {
     /// `{"interpreterJavascript": {...}, "interpreterHash": ..., "program": ...,
@@ -57,6 +65,7 @@ pub struct ExtractedChallenge {
 }
 
 const HOMEPAGE_URL: &str = "https://www.youtube.com";
+const TV_CONFIG_URL: &str = "https://www.youtube.com/tv_config?action_get_config=true";
 /// Android's V4 user agent for the homepage fetch (PoTokenWebView4).
 const HOMEPAGE_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36(KHTML, like Gecko)";
@@ -66,6 +75,10 @@ const HOMEPAGE_COOKIE: &str = "SOCS=CAI";
 /// Bound on the whole homepage + interpreter fetch; the mint page's own
 /// WebView timeout bounds the rest.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(12);
+/// Bound on the whole tv_config + interpreter fetch. Shorter than the
+/// homepage budget: this only runs after the homepage already failed, so a
+/// hung endpoint must not stall the fallback mint behind it.
+const TV_CONFIG_TIMEOUT: Duration = Duration::from_secs(8);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Fetch the homepage challenge: GET the homepage, extract `(ytcfg, ytAtN)`,
@@ -111,13 +124,77 @@ async fn fetch_homepage_challenge_inner() -> Option<HomepageChallengeData> {
         );
         return None;
     };
-    let interpreter_url = match interpreter_url(&raw_challenge) {
-        Some(url) => url,
+    let challenge = assemble_challenge(raw_challenge, extracted.ytcfg).await?;
+    debug!(
+        page_ms,
+        has_event_id = extracted.has_event_id,
+        content_flag = extracted.content_flag.as_str(),
+        challenge_chars = challenge.challenge_json.len(),
+        "Homepage BotGuard challenge ready"
+    );
+    Some(challenge)
+}
+
+/// Fetch the tv_config challenge: GET `tv_config`, extract `challengeParams.R`,
+/// download the BotGuard interpreter, build the challenge-data JSON. `None` on
+/// any failure — the caller falls back to the legacy WAA `Create` challenge.
+/// Only the failure kind is logged, never response content.
+pub async fn fetch_tv_config_challenge() -> Option<HomepageChallengeData> {
+    tokio::time::timeout(TV_CONFIG_TIMEOUT, fetch_tv_config_challenge_inner())
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn fetch_tv_config_challenge_inner() -> Option<HomepageChallengeData> {
+    let client = crate::api::http::shared_client();
+    let started = std::time::Instant::now();
+    let response = client
+        .get(TV_CONFIG_URL)
+        .header("User-Agent", HOMEPAGE_USER_AGENT)
+        .header("Accept", "*/*")
+        .header("Accept-Language", "en-US,en;q=0.7")
+        .header("Cookie", HOMEPAGE_COOKIE)
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        warn!(
+            status = response.status().as_u16(),
+            "tv_config challenge fetch failed"
+        );
+        return None;
+    }
+    let body = response.text().await.ok()?;
+    let raw_challenge = match extract_tv_config_challenge(&body) {
+        Some(raw) => raw,
         None => {
-            warn!("Homepage challenge has no interpreterUrl");
+            warn!("tv_config has no usable BotGuard challenge");
             return None;
         }
     };
+    let challenge = assemble_challenge(&raw_challenge, None).await?;
+    debug!(
+        config_ms = started.elapsed().as_millis(),
+        challenge_chars = challenge.challenge_json.len(),
+        "tv_config BotGuard challenge ready"
+    );
+    Some(challenge)
+}
+
+/// Download a raw challenge's BotGuard interpreter and build the
+/// Android-shaped challenge-data JSON. Shared by the homepage and tv_config
+/// fetchers; `ytcfg` is `None` for tv_config, which carries no page config.
+async fn assemble_challenge(
+    raw_challenge: &str,
+    ytcfg: Option<String>,
+) -> Option<HomepageChallengeData> {
+    let Some(interpreter_url) = interpreter_url(raw_challenge) else {
+        warn!("Challenge has no interpreterUrl");
+        return None;
+    };
+    let client = crate::api::http::shared_client();
     let interpreter_js = async {
         let response = client
             .get(&interpreter_url)
@@ -133,20 +210,13 @@ async fn fetch_homepage_challenge_inner() -> Option<HomepageChallengeData> {
     }
     .await;
     let Some(interpreter_js) = interpreter_js else {
-        warn!("Homepage challenge interpreter download failed");
+        warn!("Challenge interpreter download failed");
         return None;
     };
     let challenge_json = build_challenge_data(raw_challenge, &interpreter_js)?;
-    debug!(
-        page_ms,
-        has_event_id = extracted.has_event_id,
-        content_flag = extracted.content_flag.as_str(),
-        challenge_chars = challenge_json.len(),
-        "Homepage BotGuard challenge ready"
-    );
     Some(HomepageChallengeData {
         challenge_json,
-        ytcfg: extracted.ytcfg,
+        ytcfg,
     })
 }
 
@@ -170,7 +240,10 @@ fn interpreter_url(raw_challenge: &str) -> Option<String> {
 
 /// Build the Android-shaped challenge-data JSON from a raw `ytAtN` challenge
 /// (`R` as JSON text) and the downloaded interpreter JS. Mirrors Android's
-/// `parseDescrambledChallengeData`.
+/// `parseDescrambledChallengeData`. The homepage carries
+/// `clientExperimentsStateBlob` as a string; tv_config carries it as a JSON
+/// array, which is serialized — the mint page only reads program, global name
+/// and interpreter from the challenge, so either shape mints the same way.
 pub fn build_challenge_data(raw_challenge: &str, interpreter_js: &str) -> Option<String> {
     let root: Value = serde_json::from_str(raw_challenge).ok()?;
     let bg = root.get("bgChallenge")?;
@@ -187,9 +260,45 @@ pub fn build_challenge_data(raw_challenge: &str, interpreter_js: &str) -> Option
         "interpreterHash": get("interpreterHash")?,
         "program": get("program")?,
         "globalName": get("globalName")?,
-        "clientExperimentsStateBlob": get("clientExperimentsStateBlob")?,
+        "clientExperimentsStateBlob": blob_string(bg)?,
     });
     serde_json::to_string(&data).ok()
+}
+
+/// A challenge's `clientExperimentsStateBlob` as a string: verbatim when it
+/// already is one, JSON-serialized when it is an array (tv_config).
+fn blob_string(bg: &Value) -> Option<String> {
+    match bg.get("clientExperimentsStateBlob")? {
+        Value::String(text) => Some(text.clone()),
+        other => serde_json::to_string(other).ok(),
+    }
+}
+
+/// The `challengeParams.R` of a tv_config response as JSON text: the raw
+/// BotGuard challenge (`bgChallenge` with interpreter URL/hash, program,
+/// global name), in the same shape as the homepage's `ytAtN` challenge.
+/// The response is XSSI-prefixed JSON (`)]}'`); `None` when it carries no
+/// usable challenge. Pure, so it is unit-tested without a network.
+pub fn extract_tv_config_challenge(body: &str) -> Option<String> {
+    let stripped = body
+        .trim_start()
+        .strip_prefix(")]}'")
+        .unwrap_or(body.trim_start());
+    let root: Value = serde_json::from_str(stripped).ok()?;
+    let raw = root.get("challengeParams")?.get("R")?.as_str()?;
+    // Same sanity as the homepage challenge: a bgChallenge with a program
+    // and a downloadable interpreter.
+    if interpreter_url(raw).is_none() {
+        return None;
+    }
+    let parsed: Value = serde_json::from_str(raw).ok()?;
+    if parsed["bgChallenge"]["program"]
+        .as_str()
+        .is_none_or(|program| program.is_empty())
+    {
+        return None;
+    }
+    Some(raw.to_string())
 }
 
 /// Extract `(ytcfg, ytAtN)` from a youtube.com page. Mirrors Android's
@@ -810,5 +919,43 @@ mod tests {
         let html = r#"html5_generate_content_po_token\u003dfalse"#;
         assert_eq!(content_po_token_flag(html), "n");
         assert_eq!(content_po_token_flag("nothing here"), "?");
+    }
+
+    const TV_CONFIG: &str = r#")]}'
+{"challengeRequestKey":"Z1elNkAKLpSR3oPOUMSN","challengeParams":{"R":"{\"bgChallenge\":{\"interpreterUrl\":{\"privateDoNotAccessOrElseTrustedResourceUrlWrappedValue\":\"//www.google.com/js/th/OBn0-lcK2heSsQvwZqBdYDSSLon5TOClfDI9QSdpnEY.js\"},\"interpreterHash\":\"OBn0-lcK2heSsQvwZqBdYDSSLon5TOClfDI9QSdpnEY\",\"program\":\"ftnDr4XX1sTSh10MKNfjYeXwqUCf7AetU7JcTVcW574niNrOII4EBtsAj9gUwNc1XVkaN4PC4nHJnws47lY2f+9+phPlZavqYij6bZf5EyoQbaV40skHpEtGhpbo6kS7zMMNmN9TSEX/uZLCBv/Z59rCOfZ/plmxq9F5TLPHWCgxT6zO/sRo8IHyGDfNEjsze+Ahz6jQkluk5cQPUBSrax210w\",\"globalName\":\"trayride\",\"clientExperimentsStateBlob\":[null,null,null,null,null,null,null,[],[]]},\"challenge\":\"a=6\\u0026b=WeePl6DvffsueCHM9iZa8DX-FD4\"}","T":"AZd7Nr7zjNzRubb3TuoN_NHISiwq7g1RFeY4i9vDz3fB1ucFWa7yve4EPKsbXU5q57LNTYhL6qH3_EuCfd9mXaqZgYk="}}"#;
+
+    #[test]
+    fn tv_config_yields_a_usable_challenge() {
+        // Live response shape (2026-12-02): XSSI prefix, `challengeParams.R`
+        // holding the full bgChallenge, no ytcfg anywhere.
+        let raw = extract_tv_config_challenge(TV_CONFIG).unwrap();
+        assert!(raw.contains("bgChallenge"), "{raw}");
+        assert!(raw.contains("trayride"), "{raw}");
+        assert_eq!(
+            interpreter_url(&raw).as_deref(),
+            Some("https://www.google.com/js/th/OBn0-lcK2heSsQvwZqBdYDSSLon5TOClfDI9QSdpnEY.js")
+        );
+        // The array blob must not fail the challenge-data build: it is
+        // serialized, and the mint page never reads it.
+        let json = build_challenge_data(&raw, "var interp = 1;").unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["program"].as_str().unwrap().len(), 218);
+        assert_eq!(value["globalName"].as_str(), Some("trayride"));
+        assert_eq!(
+            value["clientExperimentsStateBlob"].as_str(),
+            Some("[null,null,null,null,null,null,null,[],[]]")
+        );
+    }
+
+    #[test]
+    fn tv_config_without_a_challenge_is_unusable() {
+        assert_eq!(extract_tv_config_challenge(")]}'\n{}"), None);
+        assert_eq!(
+            extract_tv_config_challenge(
+                r#"{"challengeParams":{"R":"{\"bgChallenge\":{\"program\":\"p\"}}"}}"#
+            ),
+            None,
+        );
+        assert_eq!(extract_tv_config_challenge("not json at all"), None);
     }
 }

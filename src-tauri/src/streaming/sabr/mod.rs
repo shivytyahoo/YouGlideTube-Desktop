@@ -68,13 +68,14 @@ pub struct ClientProfile {
 }
 
 impl ClientProfile {
-    /// Derive the SABR identity from the registry entry of the client whose player
-    /// response opened the session, so the two can never disagree.
+    /// Derive the SABR identity from the client whose player response opened
+    /// the session, so the two can never disagree. The version is the live
+    /// one the `/player` context carried, not the frozen registry value.
     #[must_use]
     pub fn from_client(client: &clients::YouTubeClient) -> Self {
         Self {
             client_name_id: client.client_name_id(),
-            client_version: client.version.to_string(),
+            client_version: client.effective_version().to_string(),
             user_agent: client.user_agent.to_string(),
             device_make: client.device_make.unwrap_or_default().to_string(),
             device_model: client.device_model.unwrap_or_default().to_string(),
@@ -360,6 +361,20 @@ mod tests {
             duration_ms: 0,
             formats: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_profile_version_is_the_live_version() {
+        // The SABR session's version must agree with the /player context's
+        // live version, not the frozen registry value.
+        assert_eq!(
+            ClientProfile::from_client(&clients::WEB).client_version,
+            clients::WEB.effective_version()
+        );
+        assert_eq!(
+            ClientProfile::from_client(&clients::VISIONOS).client_version,
+            clients::VISIONOS.version
+        );
     }
 
     #[test]

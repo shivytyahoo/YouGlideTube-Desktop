@@ -496,4 +496,29 @@ mod tests {
         state.apply_redirect("https://b/sabr".into());
         assert_eq!(state.effective_url, "https://b/sabr");
     }
+
+    #[test]
+    fn replacing_the_token_replaces_it_in_the_next_request() {
+        // A mid-playback re-mint installs the new token in state, and the next
+        // request the engine builds carries it — that is the whole link-swap:
+        // the player-facing manifest and segment URLs are localhost proxy
+        // URLs and carry no token, so there is nothing else to rebuild.
+        let mut state = SabrState::new(
+            "https://example/sabr".into(),
+            &selected(),
+            vec![],
+            Some(vec![1, 2, 3]),
+            ClientProfile::ios(),
+            RequestMode::AudioVideo,
+        );
+        assert_eq!(
+            state.build_request().streamer_context.po_token,
+            Some(vec![1, 2, 3])
+        );
+        state.po_token = Some(vec![9, 9, 9]);
+        assert_eq!(
+            state.build_request().streamer_context.po_token,
+            Some(vec![9, 9, 9])
+        );
+    }
 }

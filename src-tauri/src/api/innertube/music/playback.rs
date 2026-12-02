@@ -24,7 +24,7 @@ use crate::api::innertube::core::gate_tracker::gated_last;
 use crate::api::innertube::extractors::playability::{
     Refusal, ends_the_ladder, is_better_report, is_bot_wall, map_playability_error,
 };
-use crate::api::innertube::extractors::player::playback_priority;
+use crate::api::innertube::extractors::player::{earns_reroll, playback_priority};
 use crate::api::innertube::json::xtags::decode_xtags;
 use crate::errors::{AppError, AppResult};
 use crate::models::music_stream::{MusicAudioQuality, MusicStreamInfo};
@@ -45,9 +45,11 @@ impl InnertubeClient {
     /// each direct-audio client in turn. Returns the raw upstream URL + the
     /// User-Agent that must fetch it; the command layer proxies it.
     ///
-    /// Follows the video ladder's rules: the first bot wall is retried once
-    /// under a fresh visitor identity, and a refusal that belongs to the track
-    /// itself (region, privacy, removal) ends the walk, since every client would
+    /// Follows the video ladder's re-roll-last rule: the clients are walked
+    /// whole first, and only when every refusal in the walk was a bot wall
+    /// is one fresh visitor identity minted (within the re-roll budget) and
+    /// the walk run once more. A refusal that belongs to the track itself
+    /// (region, privacy, removal) ends the walk, since every client would
     /// give the same answer.
     ///
     /// `prefer_aac` asks for AAC over Opus where a client offers both: the
@@ -66,59 +68,31 @@ impl InnertubeClient {
         // Bulk metadata lookups wait while a track is being resolved.
         let _priority = playback_priority().start_stream();
         let mut visitor = self.fetch_visitor_data().await;
-        let mut identity_refreshed = false;
+        let mut rerolled = false;
         let mut reported: Option<Refusal> = None;
 
-        for client in gated_last(clients::DIRECT_AUDIO_CLIENTS, |client| client.name) {
-            let mut answer = self
-                .ask_music_client(
-                    client,
+        loop {
+            let (info, all_walled) = self
+                .walk_music_once(
                     video_id,
                     audio_quality,
                     prefer_aac,
                     visitor.as_deref(),
+                    &mut reported,
                 )
                 .await;
-            if !identity_refreshed
-                && matches!(&answer, ClientAnswer::Refused(refusal) if is_bot_wall(&refusal.playability))
-            {
-                identity_refreshed = true;
-                if let Some(fresh) = self.refresh_visitor_data(visitor.as_deref()).await {
-                    info!(
-                        client = client.name,
-                        "Music bot wall; retrying under a fresh visitor identity"
-                    );
-                    visitor = Some(fresh);
-                    answer = self
-                        .ask_music_client(
-                            client,
-                            video_id,
-                            audio_quality,
-                            prefer_aac,
-                            visitor.as_deref(),
-                        )
-                        .await;
-                }
+            if let Some(info) = info {
+                return Ok(info);
             }
-
-            match answer {
-                ClientAnswer::Playable(info) => return Ok(*info),
-                ClientAnswer::Refused(refusal) => {
-                    warn!(
-                        client = client.name,
-                        reason = %music_refusal_error(&refusal.playability),
-                        "non-OK music playability"
-                    );
-                    let ends = ends_the_ladder(&refusal);
-                    if is_better_report(reported.as_ref(), &refusal) {
-                        reported = Some(refusal);
-                    }
-                    if ends {
-                        break;
-                    }
-                }
-                ClientAnswer::Unusable => {}
+            if rerolled || !all_walled {
+                break;
             }
+            let Some(fresh) = self.refresh_visitor_data(visitor.as_deref()).await else {
+                break;
+            };
+            info!("Every music client hit a bot wall; retrying under a fresh visitor identity");
+            visitor = Some(fresh);
+            rerolled = true;
         }
 
         Err(reported.map_or_else(
@@ -129,6 +103,52 @@ impl InnertubeClient {
             },
             |refusal| music_refusal_error(&refusal.playability),
         ))
+    }
+
+    /// One pass over the direct-audio clients, in order.
+    ///
+    /// Returns the win, if any, and whether every refusal in the pass was a
+    /// bot wall — only then is a fresh identity worth a second pass. The
+    /// best refusal so far is kept in `reported` for the final error.
+    async fn walk_music_once(
+        &self,
+        video_id: &str,
+        audio_quality: MusicAudioQuality,
+        prefer_aac: bool,
+        visitor: Option<&str>,
+        reported: &mut Option<Refusal>,
+    ) -> (Option<MusicStreamInfo>, bool) {
+        let mut refusals = 0;
+        let mut wall_refusals = 0;
+
+        for client in gated_last(clients::DIRECT_AUDIO_CLIENTS, |client| client.name) {
+            let answer = self
+                .ask_music_client(client, video_id, audio_quality, prefer_aac, visitor)
+                .await;
+
+            match answer {
+                ClientAnswer::Playable(info) => return (Some(*info), false),
+                ClientAnswer::Refused(refusal) => {
+                    warn!(
+                        client = client.name,
+                        reason = %music_refusal_error(&refusal.playability),
+                        "non-OK music playability"
+                    );
+                    refusals += 1;
+                    wall_refusals += is_bot_wall(&refusal.playability) as usize;
+                    let ends = ends_the_ladder(&refusal);
+                    if is_better_report(reported.as_ref(), &refusal) {
+                        *reported = Some(refusal);
+                    }
+                    if ends {
+                        return (None, false);
+                    }
+                }
+                ClientAnswer::Unusable => {}
+            }
+        }
+
+        (None, earns_reroll(refusals, wall_refusals))
     }
 
     async fn ask_music_client(

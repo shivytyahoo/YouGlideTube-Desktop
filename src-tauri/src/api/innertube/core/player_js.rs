@@ -28,6 +28,9 @@ const SOLVE_TIMEOUT: Duration = Duration::from_secs(15);
 /// same bound as `SOLVE_TIMEOUT` and the poToken mint.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const SOLVED_N_CAPACITY: usize = 512;
+/// The consent cookie: without it the page can answer a consent interstitial,
+/// which carries no player id.
+const CONSENT_COOKIE: &str = "SOCS=CAE=";
 
 struct PlayerScript {
     id: String,
@@ -60,6 +63,9 @@ fn solved_n() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
 /// Fetch the current player ahead of the first web-client request, so the
 /// ladder never waits on a 3 MB download mid-resolve.
 pub async fn prewarm() {
+    // The WEB version warms alongside the player script; the refresh runs in
+    // the background and never waits on the network.
+    super::client_version::refresh_if_stale();
     let _ = player_script().await;
 }
 
@@ -122,6 +128,7 @@ async fn fetch_player_script() -> Option<PlayerScript> {
     let client = crate::api::http::shared_client();
     let iframe_api = client
         .get("https://www.youtube.com/iframe_api")
+        .header("Cookie", CONSENT_COOKIE)
         .timeout(FETCH_TIMEOUT)
         .send()
         .await
@@ -145,6 +152,7 @@ async fn fetch_player_script() -> Option<PlayerScript> {
         let url = format!("https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js");
         let source = client
             .get(&url)
+            .header("Cookie", CONSENT_COOKIE)
             .timeout(FETCH_TIMEOUT)
             .send()
             .await
