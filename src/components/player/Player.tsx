@@ -2779,9 +2779,9 @@ export const Player: React.FC<PlayerProps> = ({
         </div>
       )}
 
-      {/* buffering spinner */}
+      {/* buffering spinner — no scrim: the spinner alone must not dim the picture */}
       {isBuffering && !isLoading && !error && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-chrome-black/15 transition-all duration-300">
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-all duration-300">
           <div className="relative flex items-center justify-center">
             <svg className="h-12 w-12 animate-spin text-chrome-white" viewBox="0 0 24 24" fill="none">
               <circle

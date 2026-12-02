@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
 vi.mock('./api/music', () => api);
 
 import { MUSIC_HOME_CACHE_FRESH_MS, useMusicHome } from './useMusicHome';
+import { useUiStore } from '../store/useUiStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -103,5 +104,33 @@ describe('useMusicHome', () => {
     expect(api.getMusicHomePage).toHaveBeenNthCalledWith(3, 'live-token');
     expect(titles()).toEqual(['Live', 'More']);
     expect(state.current?.loadMoreError).toBeNull();
+  });
+
+  it('reloads from the network even when the cache is fresh', async () => {
+    api.getCachedMusicHomePage.mockResolvedValue(cached(['Cached'], 60_000));
+    api.getMusicHomePage.mockResolvedValue(page(['Fresh']));
+    await renderHome();
+    expect(titles()).toEqual(['Cached']);
+    expect(api.getMusicHomePage).not.toHaveBeenCalled();
+    await act(async () => { state.current?.reload(); });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(api.getMusicHomePage).toHaveBeenCalledTimes(1);
+    expect(titles()).toEqual(['Fresh']);
+  });
+
+  it('fetches from the network on a refresh-remount even when the cache is fresh', async () => {
+    api.getCachedMusicHomePage.mockResolvedValue(cached(['Cached'], 60_000));
+    api.getMusicHomePage.mockResolvedValue(page(['Fresh']));
+    await renderHome();
+    expect(titles()).toEqual(['Cached']);
+    expect(api.getMusicHomePage).not.toHaveBeenCalled();
+    await act(async () => { root?.unmount(); });
+    root = null;
+    // The top-bar refresh (or a tab re-tap) remounts the page.
+    useUiStore.setState((state) => ({ pageRefreshNonce: state.pageRefreshNonce + 1 }));
+    await renderHome();
+    expect(api.getMusicHomePage).toHaveBeenCalledTimes(1);
+    expect(titles()).toEqual(['Fresh']);
   });
 });

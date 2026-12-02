@@ -1,11 +1,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Sidebar } from "./Sidebar";
 import { SETTINGS } from "../../lib/settings/schema";
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
+import { useUiStore } from "../../store/useUiStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,6 +44,8 @@ describe("Sidebar", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    vi.useRealTimers();
+    useUiStore.setState({ pageRefreshNonce: 0 });
   });
 
   it("links to Saved Shorts only while Shorts show", () => {
@@ -78,5 +81,54 @@ describe("Sidebar", () => {
     expect(links).toEqual(
       expect.arrayContaining(["/downloads", "/local-media", "/settings", "/sponsorblock"]),
     );
+  });
+
+  it("navigating to another tab does not refresh the page", () => {
+    renderSidebar(true);
+    const subs = host.querySelector('a[href="/subscriptions"]');
+    expect(subs).not.toBeNull();
+    act(() => {
+      (subs as HTMLElement).click();
+    });
+    expect(useUiStore.getState().pageRefreshNonce).toBe(0);
+  });
+
+  it("re-tapping the current tab refreshes it instead of pushing a duplicate entry", () => {
+    vi.useFakeTimers();
+    useUiStore.setState({ pageRefreshNonce: 0 });
+    // Move past any refresh an earlier test triggered.
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    renderSidebar(true);
+    const home = host.querySelector('a[href="/"]');
+    expect(home).not.toBeNull();
+    act(() => {
+      (home as HTMLElement).click();
+    });
+    expect(useUiStore.getState().pageRefreshNonce).toBe(1);
+  });
+
+  it("re-tapping a section header for the page already open refreshes it", () => {
+    vi.useFakeTimers();
+    useUiStore.setState({ pageRefreshNonce: 0 });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    renderSidebar(true);
+    const header = host.querySelector('.mt-2 a[href="/subscriptions"]');
+    expect(header).not.toBeNull();
+    act(() => {
+      (header as HTMLElement).click();
+    });
+    // The first tap only navigates there.
+    expect(useUiStore.getState().pageRefreshNonce).toBe(0);
+    act(() => {
+      vi.advanceTimersByTime(800);
+    });
+    act(() => {
+      (host.querySelector('.mt-2 a[href="/subscriptions"]') as HTMLElement).click();
+    });
+    expect(useUiStore.getState().pageRefreshNonce).toBe(1);
   });
 });

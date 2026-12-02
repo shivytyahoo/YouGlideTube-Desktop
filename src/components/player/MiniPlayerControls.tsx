@@ -90,7 +90,8 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
   return (
     <div
       className={cx(
-        "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-chrome-black/80 via-chrome-black/30 to-transparent px-3 pb-2.5 pt-10 transition-opacity duration-200",
+        // Short, light scrim behind the bar only: the picture above it never dims.
+        "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-chrome-black/60 via-chrome-black/20 to-transparent px-3 pb-2.5 pt-6 transition-opacity duration-200",
         shouldShowControls ? "opacity-100" : "opacity-0",
       )}
     >

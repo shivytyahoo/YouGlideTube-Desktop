@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AppWindow, Copy, Plus, Search, X, XCircle } from 'lucide-react';
 import { useTabsStore, type ParkedVideo, type TabTitle } from '../../store/useTabsStore';
+import { useUiStore } from '../../store/useUiStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useSubscriptionStore } from '../../store/useSubscriptionStore';
 import { currentEntry, type TabHistory } from '../../lib/tabs/tabHistory';
@@ -64,6 +65,7 @@ function TabRow({ tab, collapsed, onNavigate, onOpenMenu }: {
   onOpenMenu: (tabId: string, anchor: MenuAnchor) => void;
 }) {
   const active = useTabsStore((s) => s.activeId === tab.id);
+  const requestPageRefresh = useUiStore((s) => s.requestPageRefresh);
   const playing = useTabsStore((s) => s.playerTabId === tab.id);
   const title = useTabsStore((s) => s.titles[tab.id]);
   const parked = useTabsStore((s) => s.parked[tab.id]);
@@ -79,7 +81,10 @@ function TabRow({ tab, collapsed, onNavigate, onOpenMenu }: {
       closeLabel={getString('tabs_close')}
       playingLabel={getString('tabs_playing')}
       onSelect={() => {
-        switchToTab(tab.id);
+        // Re-tapping the tab already open reloads it with fresh content;
+        // switching to another tab still just switches.
+        if (active) requestPageRefresh();
+        else switchToTab(tab.id);
         onNavigate?.();
       }}
       onClose={() => closeTabWithPlayback(tab.id)}

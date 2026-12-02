@@ -9,6 +9,7 @@ import type { ShortsQueueSource } from "./shortsQueueSource";
 import { SETTINGS } from "./settings/schema";
 import { loadFinishedShortIds } from "./useWatchedFilter";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
+import { useUiStore } from "../store/useUiStore";
 import type { ShortItem, ShortsFeed } from "../types/shorts";
 import type { ShortVideoSummary } from "../types/video";
 
@@ -64,6 +65,13 @@ function mergeInitialItems(items: ShortItem[], initial: ShortItem[]): ShortItem[
 }
 
 const NOTHING_FINISHED: ReadonlySet<string> = new Set();
+
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh clears the
+// backend's prefetch buffer and seen-set before fetching — without that
+// reset the backend serves the same reel again.
+let lastRefreshNonceSeen = 0;
 
 export function visibleFetchedShorts<T extends Pick<ShortItem, "id"> & { channelId?: string | null }>(
   items: T[],
@@ -139,25 +147,36 @@ export function useShortsFeed(
         cancelled = true;
       };
     }
-    Promise.all([fetchFeedShorts(seedId), loadFinishedShortIds()])
-      .then(([feed, finished]) => {
-        if (cancelled) return;
-        const mergedItems = mergeInitialItems(visibleFetchedShorts(feed.items, finished), queuedItems);
-        mergedItems.forEach((s) => seenIdsRef.current.add(s.id));
-        setItems(mergedItems);
-        continuationRef.current = feed.continuation;
-      })
-      .catch((e) => {
-        console.error("[shorts] feed error:", e);
-        if (!cancelled) {
-          if (queuedItems.length > 0) {
-            queuedItems.forEach((item) => seenIdsRef.current.add(item.id));
-            setItems(queuedItems);
-          }
-          setError(String(e));
+    // A refresh-remount starts the reel fresh: clear the backend's
+    // prefetch buffer and seen-set first, then fetch. Read once here:
+    // the remount destroys this hook, so a subscription would never see
+    // the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
+    const start = isRefreshRemount
+      ? resetShortsFeed().catch(() => undefined)
+      : Promise.resolve();
+    void start.then(() => {
+      if (cancelled) return;
+      return Promise.all([fetchFeedShorts(seedId), loadFinishedShortIds()]);
+    }).then((result) => {
+      if (!result || cancelled) return;
+      const [feed, finished] = result;
+      const mergedItems = mergeInitialItems(visibleFetchedShorts(feed.items, finished), queuedItems);
+      mergedItems.forEach((s) => seenIdsRef.current.add(s.id));
+      setItems(mergedItems);
+      continuationRef.current = feed.continuation;
+    }).catch((e) => {
+      console.error("[shorts] feed error:", e);
+      if (!cancelled) {
+        if (queuedItems.length > 0) {
+          queuedItems.forEach((item) => seenIdsRef.current.add(item.id));
+          setItems(queuedItems);
         }
-      })
-      .finally(() => !cancelled && setLoading(false));
+        setError(String(e));
+      }
+    }).finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
@@ -236,7 +255,7 @@ export function useShortsFeed(
     void resetShortsFeed();
   }, []);
 
-  /** Reloads the queue from the top, as a tab reselect or an error retry does. */
+  /** Reloads the queue from the top, as an error retry does. */
   const retry = useCallback(() => {
     setRefreshNonce((value) => value + 1);
   }, []);

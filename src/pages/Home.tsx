@@ -27,7 +27,6 @@ import {
 } from "../lib/useHomeChips";
 import { guestGreetingPart } from "../lib/guestGreeting";
 import { homeOriginLabel, homeReasonLine } from "../lib/homeOrigin";
-import { HOME_RESELECTED_EVENT, homeReselectAction } from "../lib/homeReselect";
 import { usePullToRefresh } from "../lib/usePullToRefresh";
 import { PullToRefreshIndicator } from "../components/common/PullToRefreshIndicator";
 import { useScrollContainer } from "../lib/useScrollContainer";
@@ -65,9 +64,6 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   );
   const isHidden = useFeedVisibilityFilter("home");
   const isHiddenFromRewatch = useFeedHiddenFilter({ hideWatched: false });
-  const refreshOnReselect = useAppSettingsStore(
-    (state) => state.values[SETTINGS.REFRESH_HOME_ON_RESELECT] !== "false",
-  );
   const navigate = useNavigate();
   const setQueue = usePlayerStore((state) => state.setQueue);
   const scrollContainer = useScrollContainer();
@@ -146,21 +142,6 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
     refreshing: refreshing || snapshot.loading,
     disabled: !homeFeedEnabled,
   });
-
-  const { feed: chipFeed, reload: reloadChip } = chips;
-  useEffect(() => {
-    const handleReselected = () => {
-      const scroller = scrollContainer?.current;
-      const action = homeReselectAction(scroller?.scrollTop ?? 0, refreshOnReselect);
-      if (action === "scroll") scroller?.scrollTo({ top: 0 });
-      else if (action === "refresh") {
-        if (chipFeed) reloadChip();
-        else handleRefresh();
-      }
-    };
-    window.addEventListener(HOME_RESELECTED_EVENT, handleReselected);
-    return () => window.removeEventListener(HOME_RESELECTED_EVENT, handleReselected);
-  }, [scrollContainer, refreshOnReselect, chipFeed, reloadChip, handleRefresh]);
 
   // Cards the viewer hid leave at once; the backend drops them from its next pages too.
   const visibleVideos = useMemo(() => snapshot.cards.filter((card) => !isHidden(card)), [snapshot.cards, isHidden]);

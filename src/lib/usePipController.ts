@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { SETTINGS } from "./settings/schema";
+import { primeStreamInfo } from "./streamResolution";
 import {
   PIP_EVENTS,
   type PipHandbackPayload,
@@ -98,6 +99,16 @@ export function usePipController() {
         store.setCurrentTime(payload.positionSeconds);
         if (Number.isFinite(payload.volume)) store.setVolume(payload.volume);
         store.setMuted(payload.muted);
+        if (Number.isFinite(payload.playbackRate)) store.setPlaybackRate(payload.playbackRate);
+        if (payload.selectedQualityId !== undefined) {
+          store.setSelectedQualityId(payload.selectedQualityId);
+        }
+        // The pop-out already resolved this video: prime this window's cache
+        // before the player remounts, so its resolve is a cache hit instead of
+        // another walk of the client ladder while the screen sits black.
+        if (payload.stream) {
+          primeStreamInfo(video.id, payload.stream.info, payload.stream.resolvedAt);
+        }
         store.expandVideoPlayer();
         if (payload.expand) navigateRef.current(`/watch/${video.id}`);
       }),

@@ -8,12 +8,19 @@ import {
 import { getBackendErrorMessage } from './api/errors';
 import { recordDiagnostic } from './diagnostics';
 import { getString } from './i18n/index';
+import { useUiStore } from '../store/useUiStore';
 import type { AlbumItem, MoodGenreSection, MusicHomeChip, MusicHomePage, MusicShelf, YTItem } from '../types/music';
 
 export interface MusicHomeData {
   chips: MusicHomeChip[];
   sections: MusicShelf[];
 }
+
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh fetches from the
+// network instead of painting the four-hour SQLite cache again.
+let lastRefreshNonceSeen = 0;
 
 export const MUSIC_HOME_CACHE_FRESH_MS = 4 * 60 * 60 * 1000;
 /**
@@ -81,7 +88,7 @@ export function useMusicHome() {
     publish();
   }, [addSections, publish]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceRefresh = false) => {
     const req = ++reqRef.current;
     const started = performance.now();
     busyRef.current = true;
@@ -124,7 +131,7 @@ export function useMusicHome() {
         markFirstContent('cache');
       }
       const fresh = cached && Date.now() - cached.fetchedAt * 1000 < MUSIC_HOME_CACHE_FRESH_MS;
-      if (!fresh) {
+      if (!fresh || forceRefresh) {
         try {
           const home = await getMusicHomePage();
           if (reqRef.current !== req) return;
@@ -175,7 +182,13 @@ export function useMusicHome() {
   }, [addSections, applyHome, publish]);
 
   useEffect(() => {
-    void load();
+    // A refresh-remount fetches from the network like a pull-to-refresh; a
+    // plain visit paints the cache first. Read once here: the remount
+    // destroys this hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
+    void load(isRefreshRemount);
     return () => { reqRef.current += 1; };
   }, [load]);
 
@@ -186,7 +199,9 @@ export function useMusicHome() {
     void loadMore();
   }, [data, loading, loadingMore, loadMore]);
 
-  return { data, loading, error, reload: load, loadMore, hasMore: !!contRef.current, loadingMore, loadMoreError };
+  // Pull-to-refresh always fetches from the network: painting the same
+  // four-hour cache again would make the gesture look broken.
+  return { data, loading, error, reload: () => void load(true), loadMore, hasMore: !!contRef.current, loadingMore, loadMoreError };
 }
 
 export function useMusicChipFilter(chip: MusicHomeChip | null) {

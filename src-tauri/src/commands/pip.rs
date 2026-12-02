@@ -29,6 +29,9 @@ const SCREEN_MARGIN: f64 = 24.0;
 /// pop-out reads back on startup). Queue entries are `VideoSummary` values
 /// passed through verbatim — the pop-out hydrates its own player store from
 /// them, so the backend never has to understand their shape.
+fn default_playback_rate() -> f64 {
+    1.0
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PipSession {
@@ -43,6 +46,13 @@ pub struct PipSession {
     pub settings: serde_json::Value,
     pub stream: Option<serde_json::Value>,
     pub silent_until_takeover: bool,
+    /// Playback speed and the viewer's chosen quality, so the pop-out resumes
+    /// exactly how the main window was playing instead of re-picking both.
+    /// Defaulted: sessions stored before these fields existed still read.
+    #[serde(default = "default_playback_rate")]
+    pub playback_rate: f64,
+    #[serde(default)]
+    pub selected_quality_id: Option<String>,
     /// The app window the video came from, which gets it back. Set here from
     /// the calling window, never taken from the frontend.
     #[serde(default)]

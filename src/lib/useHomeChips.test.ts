@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ALL_CHIP,
   LIVE_CHIP,
@@ -8,9 +10,24 @@ import {
   WATCHED_CHIP,
   chipToRestore,
   serverChipKey,
+  useHomeChips,
   visibleChipKeys,
   visibleHomeMixes,
 } from "./useHomeChips";
+import { useUiStore } from "../store/useUiStore";
+
+const api = vi.hoisted(() => ({
+  getHomeChips: vi.fn(),
+  getHomeChipFeed: vi.fn(),
+  onHomeFeedChanged: vi.fn(),
+}));
+
+vi.mock("./api/homeFeed", () => ({
+  ...api,
+  NO_HOME_CHIPS: { hasMixes: false, hasWatched: false, empty: [], serverChips: [] },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const serverChips = [
   { label: "All", params: null },
@@ -90,5 +107,67 @@ describe("visibleHomeMixes", () => {
   it("drops a mix whose seed is hidden, or that falls below five videos", () => {
     expect(visibleHomeMixes([mix("a", 6)], hiding("a"))).toEqual([]);
     expect(visibleHomeMixes([mix("a", 5)], hiding("a0"))).toEqual([]);
+  });
+});
+
+describe("useHomeChips top-bar refresh", () => {
+  let root: Root | null = null;
+  let latest: ReturnType<typeof useHomeChips>;
+
+  function Probe() {
+    latest = useHomeChips(true);
+    return null;
+  }
+
+  const render = async () => {
+    root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root?.render(createElement(Probe));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+
+  beforeEach(() => {
+    api.getHomeChips.mockResolvedValue({
+      hasMixes: true,
+      hasWatched: true,
+      empty: [],
+      serverChips: [{ label: "Music", params: "EgZtdXNpYw%3D%3D" }],
+    });
+    api.getHomeChipFeed.mockResolvedValue({ cards: [], mixes: [], failed: false });
+    api.onHomeFeedChanged.mockResolvedValue(() => {});
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    vi.clearAllMocks();
+  });
+
+  it("reloads the chosen chip from the server on a refresh-remount", async () => {
+    await render();
+    expect(latest.selected).toBe(ALL_CHIP);
+    expect(api.getHomeChipFeed).not.toHaveBeenCalled();
+    const musicKey = serverChipKey("Music");
+    await act(async () => {
+      latest.select(musicKey);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.getHomeChipFeed).toHaveBeenCalledWith(musicKey, false);
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    // The top-bar refresh remounts Home.
+    useUiStore.setState((state) => ({ pageRefreshNonce: state.pageRefreshNonce + 1 }));
+    await render();
+    expect(latest.selected).toBe(musicKey);
+    expect(api.getHomeChipFeed).toHaveBeenLastCalledWith(musicKey, true);
   });
 });

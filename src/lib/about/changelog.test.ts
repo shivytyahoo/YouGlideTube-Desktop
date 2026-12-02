@@ -29,13 +29,14 @@ describe("changelog", () => {
 
   it("bundles the real changelog files", async () => {
     const releases = await loadChangelog();
-    expect(releases.length).toBe(6);
+    expect(releases.length).toBe(7);
     expect(releases.map((item) => item.version)).toContain("1.0.0");
     expect(releases.map((item) => item.version)).toContain("1.0.1");
     expect(releases.map((item) => item.version)).toContain("1.0.2");
     expect(releases.map((item) => item.version)).toContain("1.0.3");
     expect(releases.map((item) => item.version)).toContain("1.0.4");
     expect(releases.map((item) => item.version)).toContain("1.0.5");
+    expect(releases.map((item) => item.version)).toContain("1.0.6");
     expect(releases.every((item) => item.sections.length > 0)).toBe(true);
   });
 });

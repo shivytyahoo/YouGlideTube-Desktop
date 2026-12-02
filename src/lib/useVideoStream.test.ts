@@ -507,3 +507,52 @@ describe("playback method preference", () => {
     } finally { await act(async () => root.unmount()); }
   });
 });
+
+describe("pop-out handoff quality", () => {
+  const info = {
+    streamId: "s",
+    localUrl: "video",
+    expiresAt: "",
+    captions: [],
+    dashManifestUrl: "manifest",
+    variants: [
+      { id: "v720", localUrl: "video720", mimeType: 'video/mp4; codecs="avc1.4d401f"', qualityLabel: "720p", height: 720, isPlayable: true, isDefault: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "progressive" },
+      { id: "v1080", localUrl: "video1080", mimeType: 'video/mp4; codecs="avc1.640028"', qualityLabel: "1080p", height: 1080, isPlayable: true, isDefault: false, hasAudio: false, isVideoOnly: true, deliveryMethod: "progressive" },
+    ],
+    audioTracks: [{ id: "a", label: "Original", localUrl: "audio", mimeType: 'audio/mp4; codecs="mp4a.40.2"', isDefault: true, available: true }],
+  };
+
+  async function mountWithHandoff(withHandoff: boolean) {
+    vi.stubGlobal("MediaSource", { isTypeSupported: (mime: string) => mime.includes("avc1") || mime.includes("mp4a") });
+    useDownloadsLibraryStore.setState({ loaded: true, records: [] });
+    useAppSettingsStore.setState({ values: {} });
+    usePlayerStore.setState({
+      currentVideo: { id: "pip-video", title: "", channelName: "" },
+      queue: [{ id: "pip-video", title: "", channelName: "" }],
+      // The other window was playing at 720p even though 1080p is preferred.
+      selectedQualityId: "v720",
+      pipHandoff: withHandoff ? { videoId: "pip-video", positionSeconds: 30, playing: true } : null,
+    });
+    vi.mocked(getStreamInfo).mockReset().mockResolvedValue(info);
+    const state = { latest: null as unknown as ReturnType<typeof useVideoStream> };
+    function Harness() { state.latest = useVideoStream("pip-video"); return null; }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(Harness)));
+    return { state, root };
+  }
+
+  it("resumes a handoff at the other window's chosen quality", async () => {
+    const { state, root } = await mountWithHandoff(true);
+    try {
+      expect(state.latest.selectedQualityId).toBe("v720");
+      expect(state.latest.resumeTime).toBe(30);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("picks fresh from the preferred quality when there is no handoff", async () => {
+    const { state, root } = await mountWithHandoff(false);
+    try {
+      expect(state.latest.selectedQualityId).toBe("v1080");
+    } finally { await act(async () => root.unmount()); }
+  });
+});

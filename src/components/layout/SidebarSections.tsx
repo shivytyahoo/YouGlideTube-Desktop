@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import type { SubscribedChannel } from '../../store/useSubscriptionStore';
+import { useUiStore } from '../../store/useUiStore';
 import { SidebarItem } from '../ui/SidebarItem';
 import { getString } from '../../lib/i18n/index';
 import { openInNewTab } from '../../lib/openTarget';
@@ -36,10 +37,12 @@ export function SectionHeader({
 }: {
   label: string;
   to?: string;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 }) {
+  const location = useLocation();
+  const requestPageRefresh = useUiStore((s) => s.requestPageRefresh);
   const inner = (
     <>
       <span>{label}</span>
@@ -50,7 +53,15 @@ export function SectionHeader({
   const header = to ? (
     <NavLink
       to={to}
-      onClick={onClick}
+      onClick={(event) => {
+        // Tapping the header for the page already open reloads it with
+        // fresh content instead of pushing a duplicate history entry.
+        if (location.pathname === to) {
+          event.preventDefault();
+          requestPageRefresh();
+        }
+        onClick?.(event);
+      }}
       className={({ isActive }) =>
         `group flex flex-1 items-center gap-2 px-5 py-2 text-base font-semibold cursor-pointer rounded-lg transition-colors ${
           isActive

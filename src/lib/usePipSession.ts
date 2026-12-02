@@ -5,10 +5,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useAppSettingsStore, setSettingValue } from "../store/useAppSettingsStore";
 import { useSettingsStore } from "../store/useSettingsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
-import { seekToTime } from "./playerSeek";
+import { seekToTime, PLAYER_VIDEO } from "./playerSeek";
 import { SETTINGS } from "./settings/schema";
 import { PIP_RETURN_REQUEST_EVENT } from "./pipHandoff";
-import { primeStreamInfo } from "./streamResolution";
+import { primeStreamInfo, readStreamInfoEntry } from "./streamResolution";
+import { decideTakeoverSeek, warmupSeekNeeded, type BufferedRange } from "./pipTakeover";
 import {
   PIP_EVENTS,
   focusPipSourceWindow,
@@ -19,6 +20,7 @@ import {
   type PipProgressPayload,
   type PipTakeoverPayload,
   type PipVideoChangedPayload,
+  type PipWarmupProgressPayload,
 } from "./api/pip";
 
 export type PipSessionStatus = "loading" | "playing" | "empty";
@@ -87,6 +89,9 @@ export function usePipSession() {
     // Stay silent while the main window is still playing this out loud; the
     // takeover event lifts it at the swap.
     store.setHandoffSilent(session.silentUntilTakeover);
+    // Resume exactly how the main window was playing, not at defaults.
+    if (Number.isFinite(session.playbackRate)) store.setPlaybackRate(session.playbackRate);
+    store.setSelectedQualityId(session.selectedQualityId ?? null);
     store.setQueue(session.queue, index);
     store.setPipHandoff(video.id, session.positionSeconds, session.playing);
     // The pop-out *is* the mini player surface, so its whole viewport uses the
@@ -170,18 +175,52 @@ export function usePipSession() {
     return () => window.clearInterval(timer);
   }, [status]);
 
-  // The swap: continue from where the main window actually got to. That point is
-  // already inside this player's buffer, so the seek costs a frame rather than a
-  // rebuffer, and the sound picks up where the other window left off.
+  // The swap: continue from where the main window actually got to. While the
+  // pop-out warmed up it shadowed the live position, so it is usually already
+  // there — seeking then would only flush the buffer it built up. Seek only
+  // when it is actually behind, and never while it is still silent-warming.
+  useEffect(() => {
+    const pending = listen<PipWarmupProgressPayload>(PIP_EVENTS.warmupProgress, ({ payload }) => {
+      const store = usePlayerStore.getState();
+      if (!store.isHandoffSilent || !store.currentVideo) return;
+      // Only once this window is actually decoding: a seek before the first
+      // frame would be overwritten by the handoff resume that starts it.
+      if (store.playbackStartedVideoId !== store.currentVideo.id) return;
+      if (!payload.playing) return;
+      const video = document.querySelector<HTMLVideoElement>(PLAYER_VIDEO);
+      if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      if (warmupSeekNeeded(video.currentTime, payload.positionSeconds)) {
+        seekToTime(payload.positionSeconds);
+      }
+    }).catch(() => null);
+    return () => {
+      void pending.then((unlisten) => unlisten?.());
+    };
+  }, []);
+
   useEffect(() => {
     const pending = listen<PipTakeoverPayload>(PIP_EVENTS.takeover, ({ payload }) => {
       const store = usePlayerStore.getState();
-      if (Number.isFinite(payload.positionSeconds) && payload.positionSeconds > 0) {
+      const video = document.querySelector<HTMLVideoElement>(PLAYER_VIDEO);
+      const buffered: BufferedRange[] = [];
+      if (video) {
+        for (let i = 0; i < video.buffered.length; i += 1) {
+          buffered.push({ start: video.buffered.start(i), end: video.buffered.end(i) });
+        }
+      }
+      const decision = decideTakeoverSeek({
+        targetSeconds: payload.positionSeconds,
+        currentTimeSeconds: video ? video.currentTime : Number.NaN,
+        playing: store.isPlaying && !!video && !video.paused,
+        buffered,
+      });
+      if (decision.seek && Number.isFinite(payload.positionSeconds) && payload.positionSeconds > 0) {
         store.setCurrentTime(payload.positionSeconds);
         seekToTime(payload.positionSeconds);
       }
       if (Number.isFinite(payload.volume)) store.setVolume(payload.volume);
       store.setMuted(payload.muted);
+      if (Number.isFinite(payload.playbackRate)) store.setPlaybackRate(payload.playbackRate);
       clearSilenceFallback();
       store.setHandoffSilent(false);
     }).catch(() => null);
@@ -191,8 +230,10 @@ export function usePipSession() {
   }, [clearSilenceFallback]);
 
   const handBack = useCallback((expand: boolean) => {
-    const { currentVideo, currentTime, isPlaying, volume, muted } = usePlayerStore.getState();
+    const { currentVideo, currentTime, isPlaying, volume, muted, playbackRate, selectedQualityId } =
+      usePlayerStore.getState();
     if (!currentVideo) return Promise.resolve();
+    const cachedStream = readStreamInfoEntry(currentVideo.id);
     return emit(PIP_EVENTS.handback, {
       videoId: currentVideo.id,
       positionSeconds: currentTime,
@@ -200,6 +241,9 @@ export function usePipSession() {
       volume,
       muted,
       expand,
+      stream: cachedStream ? { info: cachedStream.info, resolvedAt: cachedStream.resolvedAt } : null,
+      playbackRate,
+      selectedQualityId,
     } satisfies PipHandbackPayload).catch(() => {});
   }, []);
 

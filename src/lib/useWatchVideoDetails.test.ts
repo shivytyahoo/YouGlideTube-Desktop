@@ -2,6 +2,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { usePlayerStore } from "../store/usePlayerStore";
+import { useUiStore } from "../store/useUiStore";
 import { useWatchVideoDetails } from "./useWatchVideoDetails";
 import { getVideoDetails } from "./api/youtube";
 
@@ -50,5 +51,21 @@ describe("watch metadata priority", () => {
     await act(async () => resolve({ id: "video", title: "Old", channelName: "Channel" }));
     expect(latest).toBeNull();
     expect(usePlayerStore.getState().watchPageCache).toBeNull();
+  });
+
+  it("refetches the details on a refresh-remount instead of serving the page cache", async () => {
+    vi.mocked(getVideoDetails).mockResolvedValue({ id: "video", title: "Loaded", channelName: "Channel" });
+    await act(async () => root.render(createElement(Harness, { enabled: true })));
+    expect(getVideoDetails).toHaveBeenCalledTimes(1);
+    expect(latest?.title).toBe("Loaded");
+    expect(usePlayerStore.getState().watchPageCache?.videoId).toBe("video");
+    await act(async () => root.unmount());
+    // The top-bar refresh remounts the watch page.
+    useUiStore.setState((state) => ({ pageRefreshNonce: state.pageRefreshNonce + 1 }));
+    root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(Harness, { enabled: true })));
+    // The cached details stay on screen while the fresh ones load.
+    expect(latest?.title).toBe("Loaded");
+    expect(getVideoDetails).toHaveBeenCalledTimes(2);
   });
 });

@@ -10,7 +10,6 @@ import { finishShortView, startShortView } from "../../lib/shortViews";
 import { SETTINGS } from "../../lib/settings/schema";
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
-import { SHORTS_RESELECTED_EVENT, shortsReselectAction } from "../../lib/shortsReselect";
 import { queueSourceContinuesIntoFeed, type ShortsQueueSource } from "../../lib/shortsQueueSource";
 import { Button } from "../ui/Button";
 import { ShortPlayer } from "./ShortPlayer";
@@ -183,20 +182,9 @@ export function ShortsFeed() {
     feedStateRef.current = { activeIndex, itemCount: items.length };
   }, [activeIndex, items.length]);
 
-  // A reselect of the Shorts tab scrolls back to the top of the reel; at the
-  // top it reloads the feed, like Home's reselect.
-  useEffect(() => {
-    const onReselect = () => {
-      const { activeIndex: current } = feedStateRef.current;
-      if (shortsReselectAction(current) === "scroll") {
-        slideRefs.current[0]?.scrollIntoView({ behavior: "smooth", block: "start" });
-      } else {
-        retry();
-      }
-    };
-    window.addEventListener(SHORTS_RESELECTED_EVENT, onReselect);
-    return () => window.removeEventListener(SHORTS_RESELECTED_EVENT, onReselect);
-  }, [retry]);
+  // A tap on the Shorts tab while already here reloads the feed: the rail
+  // asks the store for a refresh, which remounts this page, so there is no
+  // reselect event to listen for here.
 
   const scrollToIndex = useCallback((index: number) => {
     const clamped = Math.max(0, Math.min(index, feedStateRef.current.itemCount - 1));

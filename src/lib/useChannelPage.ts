@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getChannelAbout, getChannelPage } from './api/youtube';
+import { useUiStore } from '../store/useUiStore';
 import type { ChannelAbout, ChannelPage } from '../types/video';
 
 /** A channel's header, tabs and Home, from one request; `retry` asks again after a failure. */
@@ -36,6 +37,12 @@ export function useChannelPage(channelId: string | undefined) {
 
 const aboutCache = new Map<string, ChannelAbout>();
 
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh refetches the About
+// panel instead of serving its cache.
+let lastRefreshNonceSeen = 0;
+
 /** The About panel, fetched the first time it is opened. */
 export function useChannelAbout(token: string | null | undefined, open: boolean) {
   const [about, setAbout] = useState<ChannelAbout | null>(() => (token ? aboutCache.get(token) ?? null : null));
@@ -45,7 +52,13 @@ export function useChannelAbout(token: string | null | undefined, open: boolean)
   useEffect(() => {
     if (!open || !token) return;
     const cached = aboutCache.get(token);
-    if (cached) {
+    // A refresh-remount refetches like opening the panel for the first time;
+    // a plain visit serves the cache. Read once here: the remount destroys
+    // this hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
+    if (cached && !isRefreshRemount) {
       setAbout(cached);
       return;
     }

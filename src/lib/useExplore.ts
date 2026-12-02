@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getExploreDestination, getExploreGrid, getExplorePage } from './api/youtube';
 import { useBoolPref, usePreference } from './usePreference';
 import { videosWithShorts } from './useShortsContent';
+import { useUiStore } from '../store/useUiStore';
 import { SETTINGS } from './settings/schema';
 import { normalizeBackendError } from './api/errors';
 import type { StringKey } from './i18n/index';
@@ -55,6 +56,12 @@ export interface ExploreSeeAll {
 
 const pageCache = new Map<string, { page: ExplorePage; at: number }>();
 
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh drops the
+// ten-minute page cache and fetches again.
+let lastRefreshNonceSeen = 0;
+
 /**
  * Explore's destinations, as the Android app shows them: a destination's shelves, its category
  * tabs (News has several), and a shelf's full grid behind "See all", paged on demand.
@@ -74,6 +81,13 @@ export function useExplore(initialDestination: ExploreDestinationId = 'live') {
   const key = `${destination}:${tab?.target.params ?? ''}:${region}`;
 
   useEffect(() => {
+    // A refresh-remount fetches again like the page's own refresh button; a
+    // plain visit serves the ten-minute cache. Read once here: the remount
+    // destroys this hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
+    if (isRefreshRemount) pageCache.delete(key);
     const cached = pageCache.get(key);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       setPage(cached.page);

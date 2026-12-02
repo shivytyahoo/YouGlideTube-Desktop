@@ -60,6 +60,13 @@ export function PageWrapper() {
     return () => main.removeEventListener('scroll', onScroll);
   }, []);
 
+  // A top-bar refresh or a tab re-tap reloads the page: show the fresh
+  // content from the top instead of leaving the viewer mid-feed.
+  useEffect(() => {
+    if (pageRefreshNonce === 0) return;
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [pageRefreshNonce]);
+
   // Back, Forward and tab switches return to where the page was left; anything new starts at the top.
   const pagePath = location.pathname + location.search;
   const previousPagePathRef = useRef(pagePath);

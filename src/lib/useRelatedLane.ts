@@ -2,7 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getMoreRelatedVideos, getRelatedVideos } from "./api/youtube";
 import { appendRelated } from "./relatedLane";
 import { usePlayerStore } from "../store/usePlayerStore";
+import { useUiStore } from "../store/useUiStore";
 import type { RelatedContentItem } from "../types/video";
+
+// The top-bar refresh remounts the watch page, which destroys this hook: a
+// ref cannot tell a refresh-remount from a plain visit. This module-level
+// nonce survives the remount, so a mount right after a refresh refetches
+// Up Next instead of serving the page cache.
+let lastRefreshNonceSeen = 0;
 
 export interface RelatedLane {
   items: RelatedContentItem[];
@@ -37,7 +44,13 @@ export function useRelatedLane(videoId: string | undefined, shown: boolean, fetc
   useEffect(() => {
     if (!videoId || !shown || !fetchEnabled) return;
     const cache = usePlayerStore.getState().watchPageCache;
-    if (cache?.videoId === videoId && cache.relatedVideos.length > 0) {
+    // A refresh-remount refetches: the cached lane stays on screen while
+    // the fresh one loads, so nothing flashes. Read once here: the remount
+    // destroys this hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
+    if (cache?.videoId === videoId && cache.relatedVideos.length > 0 && !isRefreshRemount) {
       setLoading(false);
       return;
     }

@@ -371,3 +371,20 @@ describe("video title above the seek bar", () => {
     expect(getSettingDefinition(SETTINGS.SHOW_FULLSCREEN_TITLE).defaultValue).toBe("true");
   });
 });
+
+describe("controls scrim", () => {
+  const scrim = () => host.querySelector('[class*="bg-gradient-to-t"]');
+
+  it("sits only behind the control bar instead of covering the whole video", () => {
+    render();
+    const element = scrim();
+    expect(element).not.toBeNull();
+    const classes = element!.className.split(/\s+/);
+    // Bottom-anchored strip: the picture above the bar never dims when the
+    // controls show on hover or pause.
+    expect(classes).toContain("inset-x-0");
+    expect(classes).toContain("bottom-0");
+    expect(classes).not.toContain("inset-0");
+    expect(classes).not.toContain("pt-24");
+  });
+});

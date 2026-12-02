@@ -30,6 +30,10 @@ export interface PipSession {
   positionSeconds: number;
   playing: boolean;
   alwaysOnTop: boolean;
+  /** Playback speed the main window was playing at, so the pop-out resumes at the same speed. */
+  playbackRate: number;
+  /** The viewer's chosen quality ("auto" or a variant id), so the pop-out resumes at the same quality instead of re-picking from the preferred-quality setting. */
+  selectedQualityId: string | null;
   /** Settings the main window already read from SQLite. Carried so the pop-out
    * can pick a quality and buffer profile without one round trip per setting. */
   settings: Record<string, string>;
@@ -65,6 +69,11 @@ export interface PipHandbackPayload {
   muted: boolean;
   /** True when the user asked to return to the full player rather than just closing. */
   expand: boolean;
+  /** The stream the pop-out already resolved, so the main window primes its own cache and resumes without walking the client ladder again. */
+  stream: { info: StreamInfo; resolvedAt: number } | null;
+  /** Playback speed and chosen quality the pop-out was playing at. */
+  playbackRate: number;
+  selectedQualityId: string | null;
 }
 
 /** Main → pop-out: stop shadowing, this is the exact position to continue from. */
@@ -72,6 +81,14 @@ export interface PipTakeoverPayload {
   positionSeconds: number;
   volume: number;
   muted: boolean;
+  /** Playback speed at the swap, in case it changed while the pop-out warmed up. */
+  playbackRate: number;
+}
+
+/** Main → pop-out while it warms up: where playback has actually reached, so the pop-out can shadow the live position silently instead of discovering the gap only at the swap. */
+export interface PipWarmupProgressPayload {
+  positionSeconds: number;
+  playing: boolean;
 }
 
 export const PIP_EVENTS = {
@@ -83,6 +100,8 @@ export const PIP_EVENTS = {
   /** Pop-out → main: decoding has started, the swap can happen now. */
   ready: "youglidetube:pip-ready",
   takeover: "youglidetube:pip-takeover",
+  /** Main → pop-out: live position while the pop-out warms up. */
+  warmupProgress: "youglidetube:pip-warmup-progress",
   /** App window → other app windows: this one now owns the pop-out. */
   claimed: "youglidetube:pip-claimed",
 } as const;

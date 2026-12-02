@@ -691,7 +691,10 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
       )}
       <div
         className={cx(
-          "pointer-events-none absolute inset-0 z-20 flex h-full w-full flex-col justify-end bg-gradient-to-t from-chrome-black/85 via-chrome-black/40 to-transparent pt-24 transition-opacity duration-200",
+          // The scrim sits only behind the control bar: a full-height gradient
+          // darkened the whole picture whenever the controls showed (hover or
+          // pause), which read as the video itself dimming.
+          "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex w-full flex-col justify-end bg-gradient-to-t from-chrome-black/70 via-chrome-black/25 to-transparent pt-8 transition-opacity duration-200",
           isTheaterMode ? "px-4 pb-3 sm:px-6 sm:pb-4 lg:px-8" : "px-3 pb-3 sm:px-5 sm:pb-4",
           shouldShowControls ? "opacity-100" : "opacity-0"
         )}

@@ -124,6 +124,9 @@ export interface PlayerState {
   duration: number;
   videoPlayerMode: VideoPlayerMode;
   videoPipIntent: VideoPipIntent | null;
+  /** The quality the viewer picked for the video playing ("auto" or a variant id). Mirrored from the stream resolver so a pop-out handoff can resume at the same quality instead of re-picking from the preferred-quality setting. */
+  selectedQualityId: string | null;
+  setSelectedQualityId: (id: string | null) => void;
   isVideoFullscreen: boolean;
   /** Playback handed over by the other window, consumed by whichever player
    * mounts next so a handoff resumes exactly where — and how — it left off.
@@ -294,6 +297,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   duration: 0,
   videoPlayerMode: "watch",
   videoPipIntent: null,
+  selectedQualityId: null,
   isVideoFullscreen: false,
   pipHandoff: null,
   isHandoffSilent: false,
@@ -773,6 +777,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!get().currentVideo) return;
     set({ videoPlayerMode: "watch", videoPipIntent: null });
   },
+  setSelectedQualityId: (selectedQualityId) => set({ selectedQualityId }),
   setPipHandoff: (videoId, positionSeconds, playing) => {
     const safePosition =
       Number.isFinite(positionSeconds) && positionSeconds > 0 ? positionSeconds : 0;

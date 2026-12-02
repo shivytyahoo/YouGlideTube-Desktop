@@ -11,6 +11,7 @@ import {
   closePipWindow,
   openPipWindow,
   type PipTakeoverPayload,
+  type PipWarmupProgressPayload,
 } from "./api/pip";
 
 /** Main window → pop-out: hand playback back to the full player. */
@@ -22,6 +23,9 @@ export const PIP_RETURN_REQUEST_EVENT = "youglidetube:pip-return-requested";
  * than leaving two windows believing they own playback.
  */
 const HANDOFF_READY_TIMEOUT_MS = 10_000;
+
+/** How often the main window tells a warming-up pop-out where playback has reached. */
+const WARMUP_PROGRESS_INTERVAL_MS = 1000;
 
 type HandoffOutcome = "ready" | "timeout" | "aborted";
 
@@ -94,6 +98,8 @@ export async function openPopoutPlayer(): Promise<boolean> {
       positionSeconds: store.currentTime,
       playing: store.isPlaying,
       alwaysOnTop,
+      playbackRate: store.playbackRate,
+      selectedQualityId: store.selectedQualityId,
       settings: settingsValues as Record<string, string>,
       stream: cachedStream ? { info: cachedStream.info, resolvedAt: cachedStream.resolvedAt } : null,
       silentUntilTakeover,
@@ -113,7 +119,25 @@ export async function openPopoutPlayer(): Promise<boolean> {
     return true;
   }
 
-  const outcome = await waitForPopoutReady();
+  // While the pop-out warms up it plays silently from the position captured
+  // above, which falls behind the main window second by second. Telling it
+  // where playback actually is lets it shadow the live position (and buffer
+  // ahead of it) while still silent, so the swap itself needs no catch-up seek.
+  const warmupTimer = window.setInterval(() => {
+    const live = usePlayerStore.getState();
+    if (!live.currentVideo || live.currentVideo.id !== video.id) return;
+    void emit(PIP_EVENTS.warmupProgress, {
+      positionSeconds: live.currentTime,
+      playing: live.isPlaying,
+    } satisfies PipWarmupProgressPayload).catch(() => {});
+  }, WARMUP_PROGRESS_INTERVAL_MS);
+
+  let outcome: HandoffOutcome;
+  try {
+    outcome = await waitForPopoutReady();
+  } finally {
+    window.clearInterval(warmupTimer);
+  }
   if (outcome === "aborted") {
     // The pop-out went away before it played anything; playback never left.
     void logToBackend("info", "pop-out handoff aborted before takeover", { videoId: video.id });
@@ -128,6 +152,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
     positionSeconds: current.currentTime,
     volume: current.volume,
     muted: current.muted,
+    playbackRate: current.playbackRate,
   } satisfies PipTakeoverPayload).catch(() => {});
 
   usePlayerStore.getState().enterVideoWindowPip();

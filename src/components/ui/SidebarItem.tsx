@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { RailTooltip } from './RailTooltip';
 import { wantsBackgroundTab } from '../../lib/clickIntent';
+import { useUiStore } from '../../store/useUiStore';
 
 type SidebarItemProps = {
   icon: ReactNode;
@@ -10,7 +11,7 @@ type SidebarItemProps = {
   isActive?: boolean;
   to?: string;
   end?: boolean;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent) => void;
   rightElement?: ReactNode;
   /** Icon only, with the label as a tooltip. */
   collapsed?: boolean;
@@ -48,6 +49,8 @@ export function SidebarItem({
   onOpenInNewTab,
 }: SidebarItemProps) {
   const [tooltipAnchor, setTooltipAnchor] = useState<DOMRect | null>(null);
+  const location = useLocation();
+  const requestPageRefresh = useUiStore((s) => s.requestPageRefresh);
   const tooltipHandlers = collapsed
     ? {
       'aria-label': label,
@@ -71,7 +74,14 @@ export function SidebarItem({
               event.preventDefault();
               return;
             }
-            onClick?.();
+            // Tapping the tab for the page already open reloads it with
+            // fresh content instead of pushing a duplicate history entry
+            // that changes nothing on screen.
+            if (location.pathname === to) {
+              event.preventDefault();
+              requestPageRefresh();
+            }
+            onClick?.(event);
           }}
           onAuxClick={(event) => {
             if (event.button === 1 && onOpenInNewTab?.(to)) event.preventDefault();

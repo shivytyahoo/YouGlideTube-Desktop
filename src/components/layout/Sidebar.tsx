@@ -9,9 +9,6 @@ import { ShortsIcon, ShortsAIcon } from '../ui/ShortsIcon';
 import { SectionHeader, SubscriptionsNav } from './SidebarSections';
 import { SidebarTabs } from './SidebarTabs';
 import { getString } from '../../lib/i18n/index';
-import { announceHomeReselected } from '../../lib/homeReselect';
-import { announceMusicReselected } from '../../lib/musicReselect';
-import { announceShortsReselected } from '../../lib/shortsReselect';
 import { openInNewTab } from '../../lib/openTarget';
 import { useShortsEnabled } from '../../lib/useShortsContent';
 import { useMusicEnabled } from '../../lib/useMusicContent';
@@ -74,19 +71,9 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
   }
 
   const closeOverlay = isOverlay ? () => setWatchSidebarOpen(false) : undefined;
-  const handleHomeClick = () => {
-    closeOverlay?.();
-    if (location.pathname === '/') announceHomeReselected();
-  };
-
-  const handleMusicClick = () => {
-    closeOverlay?.();
-    if (location.pathname === '/music') announceMusicReselected();
-  };
-  const handleShortsClick = () => {
-    closeOverlay?.();
-    if (location.pathname.startsWith('/shorts')) announceShortsReselected();
-  };
+  // A tap on the tab for the page already open reloads it: SidebarItem
+  // asks the store for a refresh when its target is the current route, so
+  // these handlers only close the drawer.
 
   return (
     <aside
@@ -103,12 +90,12 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
           {navTabOrder.map((tab) => {
             const props =
               tab === 'home'
-                ? { to: '/', label: getString('home'), onClick: handleHomeClick, end: true as const, icons: navIconPair('home') }
+                ? { to: '/', label: getString('home'), onClick: closeOverlay, end: true as const, icons: navIconPair('home') }
                 : tab === 'shorts'
-                  ? { to: '/shorts', label: getString('sidebar_shorts'), onClick: handleShortsClick, icons: shortsNavIconPair }
+                  ? { to: '/shorts', label: getString('sidebar_shorts'), onClick: closeOverlay, icons: shortsNavIconPair }
                   : tab === 'explore'
                     ? { to: '/explore', label: getString('sidebar_explore'), onClick: closeOverlay, icons: navIconPair('explore') }
-                    : { to: '/music', label: getString('sidebar_music'), onClick: handleMusicClick, icons: navIconPair('music') };
+                    : { to: '/music', label: getString('sidebar_music'), onClick: closeOverlay, icons: navIconPair('music') };
             const visible = tab === 'home' || (tab === 'shorts' ? showShortsNav : tab === 'explore' ? showCategoriesNav : showMusicNav);
             if (!visible) return null;
             return (

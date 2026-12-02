@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6 — 2026-12-02
+
+A fixes release on top of 1.0.5.
+
+- The top-bar refresh button actually reloads the page now, on every page: Home refetches its feed, Subscriptions rescans, the watch page reloads the video's details, comments and Up Next without restarting the playing video, and Music, Shorts, Explore and channel pages fetch fresh content instead of serving their cached copy
+- Tapping a tab again fetches fresh videos every time: Home, Music, Shorts, Explore, Subscriptions and every other tab re-fetch from the server on a re-tap, instead of only scrolling back to the top or showing the same cached list
+- Player video no longer dims on hover or pause: the controls scrim used to darken the whole picture whenever the controls showed, so hovering the video or pausing it made the video itself look darker; the scrim now sits only behind the control bar, and the buffering spinner no longer darkens the picture either
+- Mini player, picture-in-picture and minimise-to-floating transitions are now seamless: the pop-out player warms up silently at the live position while the main window keeps playing, the swap no longer re-seeks when the pop-out is already there, and returning to the main window reuses the pop-out's resolved stream instead of resolving again, so playback keeps its exact position, speed, volume and quality with no stutter, audio drop or disappearing video
+
 ## 1.0.5 — 2026-12-01
 
 A parity release matching the Android app (1.1.6).

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getChannelTab } from './api/youtube';
 import { mergeChannelItems } from './channelPage';
+import { useUiStore } from '../store/useUiStore';
 import type { ChannelTabResponse } from '../types/video';
 
 /** What to show: a tab by its params, a filter by its continuation or params, or a search. */
@@ -14,6 +15,12 @@ export interface ChannelFeedRequest {
 const CACHE_LIMIT = 24;
 /** Tabs already visited this session, with every page loaded so far, so switching back is instant. */
 const feedCache = new Map<string, ChannelTabResponse>();
+
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh refetches the tab
+// instead of serving the session cache.
+let lastRefreshNonceSeen = 0;
 
 function remember(key: string, response: ChannelTabResponse) {
   feedCache.delete(key);
@@ -51,7 +58,13 @@ export function useChannelFeed(
       return;
     }
     const cached = feedCache.get(cacheKey);
-    if (cached) {
+    // A refresh-remount refetches like the tab's own retry; a plain visit
+    // serves the session cache. Read once here: the remount destroys this
+    // hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
+    if (cached && !isRefreshRemount) {
       setFeed(cached);
       setLoading(false);
       setFailed(false);

@@ -498,6 +498,9 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         setIsLive(!!info.isLive);
 
         const canUseAdaptive = (info.audioTracks || []).some((track) => !!track.localUrl);
+        // Read before resolveHandoff consumes it: a handoff load resumes at the
+        // other window's chosen quality (applied below).
+        const hadHandoff = usePlayerStore.getState().pipHandoff?.videoId === currentVideo.id;
         const preferredVariant = selectPreferredStreamVariant(
           info.variants || [],
           preferredQuality,
@@ -506,7 +509,19 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         );
         let initialQualityId = preferredVariant?.id || (preferredQuality === "Auto" ? "auto" : selectedQualityId || "auto");
         if (initialQualityId === "null" || !initialQualityId) initialQualityId = "auto";
+        // A handoff load resumes exactly how the other window was playing: its
+        // chosen quality wins over the preferred-quality pick. Any other load
+        // picks fresh, so a quality picked for one video never leaks into the next.
+        const handoffQualityId = hadHandoff ? usePlayerStore.getState().selectedQualityId : null;
+        if (
+          handoffQualityId &&
+          (handoffQualityId === "auto" ||
+            (info.variants || []).some((variant) => variant.id === handoffQualityId))
+        ) {
+          initialQualityId = handoffQualityId;
+        }
         setSelectedQualityId(initialQualityId);
+        usePlayerStore.getState().setSelectedQualityId(initialQualityId);
 
         // A live broadcast has no meaningful resume point.
         const handoff = resolveHandoff(currentVideo, !!info.isLive);
@@ -578,6 +593,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     (variant: StreamVariant | "auto") => {
       if (variant === "auto") {
         setSelectedQualityId("auto");
+        usePlayerStore.getState().setSelectedQualityId("auto");
         setIsPlaying(true);
         if (dashManifestUrl) return;
         const canUseAdaptive = audioTracks.some((track) => !!track.localUrl);
@@ -594,11 +610,13 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
 
       if (dashManifestUrl) {
         setSelectedQualityId(variant.id);
+        usePlayerStore.getState().setSelectedQualityId(variant.id);
         setIsPlaying(true);
         return;
       }
       handResumeToSource(positionNow());
       setSelectedQualityId(variant.id);
+      usePlayerStore.getState().setSelectedQualityId(variant.id);
       setStreamUrl(variant.localUrl);
       setIsPlaying(true);
     },
@@ -741,6 +759,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         );
         const initialQualityId = preferredVariant?.id || "auto";
         setSelectedQualityId(initialQualityId);
+        usePlayerStore.getState().setSelectedQualityId(initialQualityId);
         setStreamError(null);
         setStreamErrorKind(null);
         handResumeToSource(resumeAt);

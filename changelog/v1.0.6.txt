@@ -1,0 +1,13 @@
+YOUGLIDETUBE DESKTOP CHANGE LOG
+VERSION: 1.0.6
+DATE: 2026-12-02
+STATUS: RELEASE
+
+ABOUT
+YouGlideTube Desktop is the desktop version of the YouGlideTube Android app - the same fast, buttery-smooth YouTube client, with the same look, feel and features, rebuilt for the desktop. No ads, no analytics, no telemetry. Sign in with your Google account, or use it without one. This release fixes the top-bar refresh, makes every tab fetch fresh videos when tapped again, and smooths out the player transitions.
+
+FEATURES IN THIS BUILD
+- The top-bar refresh button actually reloads the page now, on every page: Home refetches its feed, Subscriptions rescans, the watch page reloads the video's details, comments and Up Next without restarting the playing video, and Music, Shorts, Explore and channel pages fetch fresh content instead of serving their cached copy.
+- Tapping a tab again fetches fresh videos every time: Home, Music, Shorts, Explore, Subscriptions and every other tab re-fetch from the server on a re-tap, instead of only scrolling back to the top or showing the same cached list.
+- Player video no longer dims on hover or pause: the controls scrim used to darken the whole picture whenever the controls showed, so hovering the video or pausing it made the video itself look darker; the scrim now sits only behind the control bar, and the buffering spinner no longer darkens the picture either.
+- Mini player, picture-in-picture and minimise-to-floating transitions are now seamless: the pop-out player warms up silently at the live position while the main window keeps playing, the swap no longer re-seeks when the pop-out is already there, and returning to the main window reuses the pop-out's resolved stream instead of resolving again, so playback keeps its exact position, speed, volume and quality with no stutter, audio drop or disappearing video.

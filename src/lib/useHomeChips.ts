@@ -9,6 +9,7 @@ import {
   type HomeMix,
 } from "./api/homeFeed";
 import type { VideoSummary } from "../types/video";
+import { useUiStore } from "../store/useUiStore";
 
 export const ALL_CHIP = "all";
 export const NEW_TO_YOU_CHIP = "new";
@@ -68,6 +69,12 @@ export function chipToRestore(remembered: string, chips: HomeChips): string {
 // The chosen chip outlives the page, as Home itself does, so coming back finds it still chosen.
 let rememberedChip = ALL_CHIP;
 
+// The top-bar refresh remounts the page, which destroys this hook: a ref
+// cannot tell a refresh-remount from a plain visit. This module-level nonce
+// survives the remount, so a mount right after a refresh reloads the chosen
+// chip from the server instead of serving its cached feed.
+let lastRefreshNonceSeen = 0;
+
 /** Home's chips: the chosen one and its videos. */
 export function useHomeChips(enabled: boolean) {
   const [chips, setChips] = useState<HomeChips>(NO_HOME_CHIPS);
@@ -95,6 +102,12 @@ export function useHomeChips(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
+    // A refresh-remount reloads the chosen chip like its own reload button;
+    // a plain visit opens the cached chip feed. Read once here: the remount
+    // destroys this hook, so a subscription would never see the change.
+    const refreshNonce = useUiStore.getState().pageRefreshNonce;
+    const isRefreshRemount = refreshNonce !== lastRefreshNonceSeen;
+    lastRefreshNonceSeen = refreshNonce;
     void getHomeChips()
       .then((next) => {
         if (disposed) return;
@@ -103,7 +116,7 @@ export function useHomeChips(enabled: boolean) {
         const key = chipToRestore(rememberedChip, next);
         rememberedChip = key;
         setSelected(key);
-        void load(key, false);
+        void load(key, isRefreshRemount);
       })
       .catch((error) => console.error("Home chips failed to load", error));
     return () => {

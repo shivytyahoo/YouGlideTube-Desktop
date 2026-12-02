@@ -133,13 +133,35 @@ describe("Topbar", () => {
     expect(refresh?.querySelector("svg")?.getAttribute("class") ?? "").toContain("animate-spin");
   });
 
-  it("ignores a second refresh pressed within the guard window", () => {
+  it("reloads the watch page from the refresh button", () => {
     vi.useFakeTimers();
     try {
       useUiStore.setState({ pageRefreshNonce: 0 });
       // Move past any refresh the previous test triggered.
       act(() => {
         vi.advanceTimersByTime(1000);
+      });
+      barAt("/watch/abc", { spread: false, below: false });
+      const refresh = host.querySelector("button[aria-label='Refresh']");
+      expect(refresh).toBeDefined();
+      act(() => {
+        (refresh as HTMLElement).click();
+      });
+      expect(useUiStore.getState().pageRefreshNonce).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a second refresh pressed within the guard window", () => {
+    vi.useFakeTimers();
+    try {
+      useUiStore.setState({ pageRefreshNonce: 0 });
+      // Move past any refresh the previous test triggered, including one
+      // made on the fake clock (which starts near the real now, so 1000ms
+      // is not enough to clear a bump made 1000ms into a previous fake run).
+      act(() => {
+        vi.advanceTimersByTime(2000);
       });
       const requestPageRefresh = useUiStore.getState().requestPageRefresh;
       requestPageRefresh();
