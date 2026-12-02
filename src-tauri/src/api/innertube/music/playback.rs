@@ -87,6 +87,11 @@ impl InnertubeClient {
             if rerolled || !all_walled {
                 break;
             }
+            // Walls are clustering on this identity: rotate it (within the
+            // re-roll budget) and drop the caches bound to it first — the
+            // refresh below then reuses the healed identity for free instead
+            // of spending budget on a re-roll of its own.
+            crate::api::innertube::core::self_heal::maybe_heal_after_walls(self).await;
             let Some(fresh) = self.refresh_visitor_data(visitor.as_deref()).await else {
                 break;
             };

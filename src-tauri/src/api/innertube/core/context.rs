@@ -10,6 +10,13 @@ impl InnertubeClient {
         self.identity.ensure(|| self.mint_visitor_data()).await
     }
 
+    /// The identity in use, without minting one. The degradation heal rotates
+    /// only an identity that exists: with none, there is nothing walled to
+    /// replace and the ladder mints its own.
+    pub fn current_visitor_data(&self) -> Option<String> {
+        self.identity.current()
+    }
+
     /// A new identity after `walled` hit a bot wall, or none when the re-roll
     /// budget is spent or minting failed. Callers retry only with a new one.
     pub async fn refresh_visitor_data(&self, walled: Option<&str>) -> Option<String> {

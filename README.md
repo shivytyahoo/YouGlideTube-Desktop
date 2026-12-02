@@ -11,7 +11,7 @@
 <p align="center"><b>Buttery smooth. Truly yours.</b></p>
 
 <p align="center">
-  <a href="https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-1.0.0-blue?style=flat-square" alt="Version 1.0.0"></a>
+  <a href="https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.5"><img src="https://img.shields.io/badge/version-1.0.5-blue?style=flat-square" alt="Version 1.0.5"></a>
   <a href="https://github.com/shivytyahoo/YouGlideTube-Desktop/releases"><img src="https://img.shields.io/github/v/release/shivytyahoo/YouGlideTube-Desktop?style=flat-square" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Windows, macOS, Linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0"></a>
@@ -38,7 +38,7 @@ See [LICENSE](LICENSE) for the full text.
 | | |
 |---|---|
 | **App** | `io.github.shivytyahoo.glidetube.desktop` |
-| **Latest release** | [1.0.0](https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.0) |
+| **Latest release** | [1.0.5](https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.5) |
 | **Requires** | Windows 10 22H2+, macOS 13+, or Ubuntu 22.04+ / Debian 12+ (and comparable modern distributions) |
 | **License** | GPL-3.0 |
 

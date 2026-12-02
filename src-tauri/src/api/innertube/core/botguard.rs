@@ -52,6 +52,16 @@ fn token_cache() -> &'static Mutex<HashMap<String, MintedToken>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Drop every cached attestation token. Tokens bound to the visitor ID are
+/// orphaned by a rotation anyway (the new identity mints under a new key),
+/// and video-bound tokens re-mint on demand; the cache has no eviction, so a
+/// heal is the moment to drop the stale entries. Waits out any mint in
+/// flight, which may leave one just-minted token dropped — it re-mints on
+/// demand.
+pub(crate) async fn clear_token_cache() {
+    token_cache().lock().await.clear();
+}
+
 /// Resolve the Node executable. Honors `YOUGLIDETUBE_NODE`, else relies on PATH.
 pub(crate) fn node_command() -> String {
     std::env::var("YOUGLIDETUBE_NODE").unwrap_or_else(|_| "node".to_string())

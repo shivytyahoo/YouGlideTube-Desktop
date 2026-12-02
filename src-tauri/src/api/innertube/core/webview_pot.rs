@@ -91,6 +91,15 @@ fn store_challenge(data: HomepageChallengeData, source: ChallengeSource) {
     }
 }
 
+/// Drop the cached BotGuard challenge, so the next mint fetches a fresh one.
+/// The challenge is identity-independent, so this is freshness hygiene on a
+/// heal: the next mint re-fetches from the homepage, then tv_config.
+pub(crate) fn clear_challenge_cache() {
+    if let Ok(mut cached) = challenge_cache().lock() {
+        *cached = None;
+    }
+}
+
 /// Fetch a challenge into the cache unless a fresh one is already there:
 /// homepage first, tv_config when the homepage has none. Best-effort: a
 /// failed fetch just leaves the legacy path in place. Only ever runs from

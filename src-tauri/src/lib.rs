@@ -433,6 +433,17 @@ pub fn run() {
             // fetched on first open.
             std::fs::create_dir_all(&app_data_dir)?;
             extractor.keep_identity_in(app_data_dir.join("visitor_identity.json"));
+            // First launch after an update heals the stale state the update
+            // carried over: a flagged visitor identity and the caches bound
+            // to it force every video down the slow fallback path until the
+            // app is reinstalled. Rotate the identity and drop those caches
+            // now, before the warm-up below mints the fresh identity the
+            // first playback will carry.
+            tauri::async_runtime::block_on(api::innertube::core::self_heal::heal_on_update(
+                &extractor,
+                &app_data_dir,
+                &app.package_info().version.to_string(),
+            ));
             let youtube_service = YoutubeService::new(extractor.clone());
             let link_resolver = commands::youtube::link_resolver(youtube_service.clone());
             app.manage(youtube_service);

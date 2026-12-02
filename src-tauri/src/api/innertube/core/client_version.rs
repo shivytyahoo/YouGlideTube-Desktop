@@ -122,6 +122,18 @@ fn store(version: String) {
     debug!(version = leaked, "Live WEB client version refreshed");
 }
 
+/// Drop the cached live WEB version (and the record of the last fetch
+/// attempt), so the next read fetches a fresh one in the background. The
+/// cached value is identity-independent, so this is freshness hygiene on a
+/// heal, not a correctness fix: the frozen registry value serves until the
+/// refresh lands.
+pub(crate) fn clear_cached_web_version() {
+    if let Ok(mut state) = state().lock() {
+        state.cached = None;
+        state.last_attempt = None;
+    }
+}
+
 async fn fetch_live_web_version() -> Option<String> {
     let client = crate::api::http::shared_client();
     if let Some(text) = fetch_text(client, SW_JS_URL).await

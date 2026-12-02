@@ -494,6 +494,19 @@ fn invalidate_player_response(video_id: &str) {
     }
 }
 
+/// Drop every cached ladder answer. Each entry carries the streams (and the
+/// visitor identity) it was resolved under; after a rotation those URLs
+/// belong to the old identity and must be re-walked, not replayed. Entries
+/// expire on their own after [`PLAYER_RESPONSE_TTL`] and number at most
+/// [`PLAYER_RESPONSE_CACHE_CAPACITY`], so a heal drops at most a few
+/// re-walks — never a quality switch, which re-resolves the same video and
+/// finds the fresh answer.
+pub(crate) fn clear_player_response_cache() {
+    if let Ok(mut cache) = player_response_cache().lock() {
+        cache.clear();
+    }
+}
+
 fn check_needs_reload(val: &Value) -> bool {
     if let Some(status) = val["playabilityStatus"]["status"].as_str() {
         if status
@@ -2012,6 +2025,11 @@ impl InnertubeClient {
             return;
         }
         let walled = self.fetch_visitor_data().await;
+        // Walls are clustering on this identity: rotate it (within the
+        // re-roll budget) and drop the caches bound to it first — the
+        // refresh below then reuses the healed identity for free instead of
+        // spending budget on a re-roll of its own.
+        crate::api::innertube::core::self_heal::maybe_heal_after_walls(self).await;
         if self.refresh_visitor_data(walled.as_deref()).await.is_some() {
             gate_tracker::forget_gates();
             info!("Visitor walled on VISIONOS; new identity, client demotions lifted");
@@ -2101,6 +2119,11 @@ impl InnertubeClient {
             if rerolled || !all_walled {
                 return None;
             }
+            // Walls are clustering on this identity: rotate it (within the
+            // re-roll budget) and drop the caches bound to it first — the
+            // refresh below then reuses the healed identity for free instead
+            // of spending budget on a re-roll of its own.
+            crate::api::innertube::core::self_heal::maybe_heal_after_walls(self).await;
             let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await else {
                 return None;
             };
@@ -2257,6 +2280,11 @@ impl InnertubeClient {
             if rerolled || !all_walled {
                 return None;
             }
+            // Walls are clustering on this identity: rotate it (within the
+            // re-roll budget) and drop the caches bound to it first — the
+            // refresh below then reuses the healed identity for free instead
+            // of spending budget on a re-roll of its own.
+            crate::api::innertube::core::self_heal::maybe_heal_after_walls(self).await;
             let Some(fresh) = self.refresh_visitor_data(visitor_data.as_deref()).await else {
                 return None;
             };

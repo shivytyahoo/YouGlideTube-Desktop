@@ -52,6 +52,15 @@ pub fn take_reload_token(video_id: &str) -> Option<String> {
     reload_tokens().lock().ok()?.remove(video_id)
 }
 
+/// Drop every stored SABR reload token. A token belongs to the session of
+/// the video it was issued for under the old visitor identity; after a
+/// rotation the next `player` request must not carry one.
+pub(crate) fn clear_reload_tokens() {
+    if let Ok(mut tokens) = reload_tokens().lock() {
+        tokens.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
