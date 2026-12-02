@@ -264,7 +264,7 @@ pub fn new_request_token() -> String {
     bytes
         .iter()
         .map(|byte| {
-            char::from(REQUEST_TOKEN_ALPHABET[usize::from(byte) % REQUEST_TOKEN_ALPHABET.len()])
+            char::from(REQUEST_TOKEN_ALPHABET[usize::from(*byte) % REQUEST_TOKEN_ALPHABET.len()])
         })
         .collect()
 }

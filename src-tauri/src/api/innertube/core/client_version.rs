@@ -197,11 +197,11 @@ fn is_web_version(value: &str) -> bool {
     parts.len() == 4
         && parts[0] == "2"
         && parts[1].len() == 8
-        && parts[1].bytes().all(u8::is_ascii_digit)
+        && parts[1].bytes().all(|b| b.is_ascii_digit())
         && parts[2].len() == 2
-        && parts[2].bytes().all(u8::is_ascii_digit)
+        && parts[2].bytes().all(|b| b.is_ascii_digit())
         && parts[3].len() == 2
-        && parts[3].bytes().all(u8::is_ascii_digit)
+        && parts[3].bytes().all(|b| b.is_ascii_digit())
 }
 
 #[cfg(test)]
