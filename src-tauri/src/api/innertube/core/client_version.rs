@@ -185,7 +185,9 @@ fn version_after_key(text: &str, key: &str) -> Option<String> {
     rest = rest.trim_start_matches(|c| c == ' ' || c == ':' || c == '=' || c == '\\');
     let rest = rest.strip_prefix('"')?;
     let end = rest.find('"')?;
-    let value = &rest[..end];
+    // The escaped form closes the value with `\"`, so the backslash before
+    // the closing quote belongs to the quote, not the value.
+    let value = rest[..end].trim_end_matches('\\');
     is_web_version(value).then(|| value.to_string())
 }
 
