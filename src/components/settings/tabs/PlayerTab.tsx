@@ -41,6 +41,7 @@ export function PlayerTab() {
   const [autoplayDelay, setAutoplayDelay] = useNumberPref(SETTINGS.AUTOPLAY_COUNTDOWN_SECONDS, 0);
   const [loop, setLoop] = useBoolPref(SETTINGS.VIDEO_LOOP_ENABLED, false);
   const [backgroundPlay, setBackgroundPlay] = useBoolPref(SETTINGS.BACKGROUND_PLAY, true);
+  const [showHdrBadge, setShowHdrBadge] = useBoolPref(SETTINGS.SHOW_HDR_BADGE, true);
   const [startPaused, setStartPaused] = useBoolPref(SETTINGS.START_PAUSED, false);
   const [stableVolume, setStableVolume] = useBoolPref(SETTINGS.STABLE_VOLUME_ENABLED, false);
   const [videoLoudness, setVideoLoudness] = useBoolPref(SETTINGS.VIDEO_LOUDNESS_NORMALIZATION, true);
@@ -119,6 +120,9 @@ export function PlayerTab() {
         </SettingItem>
         <SettingItem title={getString('settings_background_play')} description={getString('settings_background_play_desc')}>
           <ToggleSwitch checked={backgroundPlay} onChange={setBackgroundPlay} />
+        </SettingItem>
+        <SettingItem title={getString('settings_show_hdr_badge')} description={getString('settings_show_hdr_badge_desc')}>
+          <ToggleSwitch checked={showHdrBadge} onChange={setShowHdrBadge} />
         </SettingItem>
         <SettingItem title={getString('settings_start_paused')} description={getString('settings_start_paused_desc')}>
           <ToggleSwitch checked={startPaused} onChange={setStartPaused} />

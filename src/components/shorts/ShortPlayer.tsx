@@ -69,6 +69,7 @@ export function ShortPlayer({
   const ambient = useAmbientSettings();
   const [rydData, setRydData] = useState<RydData | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const showHdrBadge = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_HDR_BADGE] !== "false");
   const uiMode = parseShortsUiMode(
     useAppSettingsStore((state) => state.values[SETTINGS.SHORTS_UI_MODE]),
   );
@@ -214,7 +215,7 @@ export function ShortPlayer({
             />
 
             {active && (
-              <HdrBadge variant={hdrVariant} playing={isPlaying} className="start-4 top-16" />
+              <HdrBadge variant={hdrVariant} playing={isPlaying} enabled={showHdrBadge} className="start-4 top-16" />
             )}
 
             {active && loading && !dashUrl && !videoUrl && (

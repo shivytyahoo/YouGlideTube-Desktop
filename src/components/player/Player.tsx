@@ -422,6 +422,7 @@ export const Player: React.FC<PlayerProps> = ({
 
 
   const autoplayEnabled = useAppSettingsStore((state) => state.values[SETTINGS.AUTOPLAY_ENABLED] !== "false");
+  const showHdrBadge = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_HDR_BADGE] !== "false");
   const backgroundPlayEnabled = useAppSettingsStore((state) => state.values[SETTINGS.BACKGROUND_PLAY] !== "false");
   const startPausedEnabled = useAppSettingsStore((state) => state.values[SETTINGS.START_PAUSED] === "true");
   const videoLoopEnabled = useAppSettingsStore((state) => state.values[SETTINGS.VIDEO_LOOP_ENABLED] === "true");
@@ -2726,7 +2727,7 @@ export const Player: React.FC<PlayerProps> = ({
           onUnavailable={onSphericalUnavailable}
         />
       )}
-      <HdrBadge variant={selectedQuality} playing={isPlaying} className="left-3 top-3" />
+      <HdrBadge variant={selectedQuality} playing={isPlaying} enabled={showHdrBadge} className="left-3 top-3" />
 
       {usesExternalAudio && selectedAudioTrack?.localUrl && (
         <audio

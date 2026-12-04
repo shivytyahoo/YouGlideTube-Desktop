@@ -105,6 +105,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "settings_autoplay_delay", summary: "settings_autoplay_delay_desc", keywords: ["countdown", "up next"] },
     { title: "settings_loop_video", summary: "settings_loop_video_desc" },
     { title: "settings_background_play", summary: "settings_background_play_desc" },
+    { title: "settings_show_hdr_badge", summary: "settings_show_hdr_badge_desc" },
     { title: "settings_start_paused", summary: "settings_start_paused_desc" },
     { title: "settings_stable_volume", summary: "settings_stable_volume_desc" },
     { title: "settings_video_loudness", summary: "settings_video_loudness_desc" },

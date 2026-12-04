@@ -73,6 +73,8 @@ export const SETTINGS = {
   CARD_FEEDBACK_ROW: "card_feedback_row",
   /** Darken video thumbnails while the mouse hovers over them. Default off. */
   HOVER_DIM: "hover_dim",
+  /** Briefly show an HDR badge when an HDR video starts playing. Default on. */
+  SHOW_HDR_BADGE: "show_hdr_badge",
   SUBS_SHORTS_SHELF: "subs_shorts_shelf",
   HOME_LAYOUT: "home_layout",
   SHARE_WITHOUT_TEXT: "share_without_text",
@@ -496,6 +498,8 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.INTERFACE_MODE, "appearance", "automatic", "wired", ["automatic", "mobile"]),
 
   bool(SETTINGS.BACKGROUND_PLAY, "player", true, "wired"),
+  /** Briefly show an HDR badge when an HDR video starts playing. Default on. */
+  bool(SETTINGS.SHOW_HDR_BADGE, "player", true, "wired"),
   bool(SETTINGS.START_PAUSED, "player", false, "wired"),
   str(SETTINGS.SEEK_ZONE_WIDTH, "player", "normal", "wired", ["normal", "narrow", "edge_to_edge"]),
   bool(SETTINGS.PLAYER_BUTTON_LOCK, "player", false, "wired"),

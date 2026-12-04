@@ -35,12 +35,17 @@ function variant(overrides: Partial<StreamVariant> = {}): StreamVariant {
   };
 }
 
-function renderBadge(props: { variant?: StreamVariant | null; playing?: boolean }) {
+function renderBadge(props: {
+  variant?: StreamVariant | null;
+  playing?: boolean;
+  enabled?: boolean;
+}) {
   act(() => {
     root.render(
       createElement(HdrBadge, {
         variant: props.variant ?? null,
         playing: props.playing ?? true,
+        enabled: props.enabled,
         className: "left-3 top-3",
       }),
     );
@@ -100,6 +105,58 @@ describe("HdrBadge", () => {
   it("hides when there is no stream variant", () => {
     stubHdrDisplay(true);
     renderBadge({ variant: null });
+    expect(host.textContent).toBe("");
+  });
+
+  it("disappears a few seconds after an HDR video starts", () => {
+    vi.useFakeTimers();
+    try {
+      stubHdrDisplay(true);
+      renderBadge({ variant: variant({ isHdr: true }) });
+      expect(host.textContent).toContain("HDR");
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(host.textContent).toContain("HDR");
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(host.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows again briefly when the stream changes to another HDR variant", () => {
+    vi.useFakeTimers();
+    try {
+      stubHdrDisplay(true);
+      renderBadge({ variant: variant({ id: "137", isHdr: true }) });
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(host.textContent).toBe("");
+      act(() => {
+        root.render(
+          createElement(HdrBadge, {
+            variant: variant({ id: "136", isHdr: true }),
+            playing: true,
+            className: "left-3 top-3",
+          }),
+        );
+      });
+      expect(host.textContent).toContain("HDR");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never shows when the badge is disabled", () => {
+    stubHdrDisplay(true);
+    renderBadge({ variant: variant({ isHdr: true }), enabled: false });
     expect(host.textContent).toBe("");
   });
 });
