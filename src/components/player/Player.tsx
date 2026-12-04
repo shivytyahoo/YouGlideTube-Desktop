@@ -76,6 +76,7 @@ import { videoPlayerKeyAction } from "../../lib/videoPlayerKeys";
 import { IS_MAIN_WINDOW } from "../../lib/appWindow";
 import { useAmbientSettings } from "../../lib/ambient/useAmbientSettings";
 import { AmbientGlow } from "./AmbientGlow";
+import { HdrBadge } from "./HdrBadge";
 import { useUiStore } from "../../store/useUiStore";
 import { SphericalView, type LookAround } from "./SphericalView";
 import type { Projection } from "../../lib/spherical/view";
@@ -2725,6 +2726,7 @@ export const Player: React.FC<PlayerProps> = ({
           onUnavailable={onSphericalUnavailable}
         />
       )}
+      <HdrBadge variant={selectedQuality} playing={isPlaying} className="left-3 top-3" />
 
       {usesExternalAudio && selectedAudioTrack?.localUrl && (
         <audio

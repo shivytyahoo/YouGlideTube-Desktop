@@ -7,6 +7,7 @@ import { formatCount } from "../../lib/utils";
 import type { ShortItem, ShortsPanelState } from "../../types/shorts";
 import type { VideoDetails } from "../../types/video";
 import type { RydData } from "../../lib/api/foss";
+import { useRichTargetHandler } from "../../lib/useRichTargetHandler";
 import { useOriginalTitle } from "../../lib/useOriginalTitle";
 
 interface ShortSidePanelProps {
@@ -77,6 +78,8 @@ function ShortDescription({
 }) {
   const { details: fetchedDetails, loading } = useShortDetails(short.id, !details);
   const resolvedDetails = details ?? fetchedDetails;
+  const aiDisclosure = resolvedDetails?.aiDisclosure ?? null;
+  const openTarget = useRichTargetHandler();
   const description = resolvedDetails?.description?.trim();
   const originalTitle = useOriginalTitle(short.id);
   const title = originalTitle || (short.title.trim() && short.title !== "Short" ? short.title : resolvedDetails?.title || short.title);
@@ -96,6 +99,26 @@ function ShortDescription({
         <StatPill label={getString("shorts_comments_title")} value={comments} />
       </div>
       <p className="px-4 text-base font-medium text-chrome-neutral-100">{title}</p>
+      {aiDisclosure && (
+        <div className="px-4 pt-3">
+          <span className="text-xs font-semibold uppercase tracking-widest text-chrome-neutral-500">
+            {getString("description_ai_heading")}
+          </span>
+          <p className="mt-1 text-sm font-medium text-chrome-neutral-100">{aiDisclosure.label}</p>
+          {aiDisclosure.detail && (
+            <p className="mt-1 text-sm text-chrome-neutral-300">{aiDisclosure.detail}</p>
+          )}
+          {aiDisclosure.learnMoreUrl && (
+            <button
+              type="button"
+              onClick={() => openTarget({ kind: "url", url: aiDisclosure.learnMoreUrl! })}
+              className="mt-1 text-sm font-medium text-primary transition-opacity hover:opacity-80"
+            >
+              {getString("description_ai_learn_more")}
+            </button>
+          )}
+        </div>
+      )}
       <p className="whitespace-pre-wrap p-4 text-sm text-chrome-neutral-300">
         {description ? <LinkedText text={description} /> : loading ? "..." : getString("shorts_no_description")}
       </p>

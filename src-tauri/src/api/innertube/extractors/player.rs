@@ -777,6 +777,7 @@ fn build_stream_variant_from_format(
         width: format["width"].as_u64(),
         height,
         fps: format["fps"].as_u64(),
+        is_hdr: is_hdr_format(format),
         bitrate: format["bitrate"].as_u64(),
         content_length: parse_content_length(format),
         is_default: false,
@@ -795,6 +796,18 @@ fn build_stream_variant_from_format(
         index_range_end,
         approx_duration_ms: parse_approx_duration_ms(format),
     }))
+}
+
+/// Whether a `/player` format is HDR, from its color info. The HDR transfer
+/// functions are SMPTE ST 2084 (PQ: HDR10 and Dolby Vision) and ARIB STD B67
+/// (HLG); SDR transfers (BT.709, SMPTE 170M) never match, and a format with
+/// no color info is not HDR.
+fn is_hdr_format(format: &Value) -> bool {
+    matches!(
+        format["colorInfo"]["transferCharacteristics"].as_str(),
+        Some("COLOR_TRANSFER_CHARACTERISTICS_SMPTE_ST_2084")
+            | Some("COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67")
+    )
 }
 
 fn collect_stream_variants(
@@ -2828,6 +2841,7 @@ impl InnertubeClient {
             has_chat_replay: watch_next::chat_seed(next).is_some_and(|(_, replay)| replay),
             description_rich,
             description_extras: watch_next::description_extras(next),
+            ai_disclosure: watch_next::ai_disclosure(next),
             id,
         })
     }
@@ -4207,6 +4221,30 @@ mod video_channel_tests {
 mod ladder_reorder_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hdr_is_the_pq_or_hlg_transfer_only() {
+        // HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer.
+        assert!(is_hdr_format(&json!({ "colorInfo": {
+            "primaries": "COLOR_PRIMARIES_BT2020",
+            "transferCharacteristics": "COLOR_TRANSFER_CHARACTERISTICS_SMPTE_ST_2084",
+            "matrixCoefficients": "COLOR_MATRIX_COEFFICIENTS_BT2020_NCL"
+        } })));
+        // HLG: ARIB STD B67 transfer.
+        assert!(is_hdr_format(&json!({ "colorInfo": {
+            "primaries": "COLOR_PRIMARIES_BT2020",
+            "transferCharacteristics": "COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67",
+            "matrixCoefficients": "COLOR_MATRIX_COEFFICIENTS_BT2020_NCL"
+        } })));
+        // SDR: BT.709 transfer is never HDR, even with BT.2020 primaries.
+        assert!(!is_hdr_format(&json!({ "colorInfo": {
+            "primaries": "COLOR_PRIMARIES_BT709",
+            "transferCharacteristics": "COLOR_TRANSFER_CHARACTERISTICS_BT709",
+            "matrixCoefficients": "COLOR_MATRIX_COEFFICIENTS_BT709"
+        } })));
+        // No color info at all is not HDR: never guess from the title.
+        assert!(!is_hdr_format(&json!({ "itag": 137 })));
+    }
 
     #[test]
     fn kids_runs_once_the_fast_clients_are_done() {

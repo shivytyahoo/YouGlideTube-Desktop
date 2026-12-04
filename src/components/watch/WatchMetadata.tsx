@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ThumbsUp, ThumbsDown, Share2, Bookmark, BookmarkCheck, Download, Check, WandSparkles } from "lucide-react";
+import { ThumbsUp, ThumbsDown, Share2, Bookmark, BookmarkCheck, Download, Check, WandSparkles, Info } from "lucide-react";
 import { Button } from "../ui/Button";
 import { WatchOwner } from "./WatchOwner";
 import { WatchNoteButton } from "../note/WatchNote";
@@ -39,7 +39,12 @@ export function WatchMetadata({
   // Details arrive after playback has started, so the feed card's avatar stands in until then.
   const avatarUrl = videoData?.channelAvatarUrl || currentVideo.channelAvatarUrl || null;
   const hashtags = videoData?.hashtags ?? [];
-  const badges = videoData?.badges ?? [];
+  // The generic "AI" badge is the same disclosure as the label below, so it
+  // is dropped once the label renders instead of showing twice.
+  const aiDisclosure = videoData?.aiDisclosure ?? null;
+  const badges = (videoData?.badges ?? []).filter(
+    (badge) => !(aiDisclosure && badge === "AI"),
+  );
 
   const dearrowTitle = dearrowEnabled ? dearrowData?.title ?? null : null;
   const primaryTitle = dearrowTitle ?? currentVideo.title;
@@ -135,6 +140,13 @@ export function WatchMetadata({
           </span>
         )}
       </div>
+
+      {aiDisclosure && (
+        <div className="-mt-1 flex items-center gap-1.5 text-xs font-medium text-chrome-neutral-300">
+          <Info size={14} className="shrink-0 text-chrome-neutral-400" />
+          <span>{aiDisclosure.label}</span>
+        </div>
+      )}
 
       {badges.length > 0 && (
         <div className="-mt-1 flex flex-wrap gap-1.5">

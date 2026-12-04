@@ -16,6 +16,8 @@ export interface ShortItem {
   /** The sound the reel plays under, from the reel overlay's sound pivot. */
   soundTitle?: string | null;
   soundThumbnailUrl?: string | null;
+  /** The audio source video the sound pivot opens, when the reel's sound is a track of its own. */
+  soundAudioVideoId?: string | null;
 }
 
 export interface ShortsFeed {

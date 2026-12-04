@@ -271,6 +271,10 @@ pub struct VideoDetails {
     pub description_rich: Option<RichText>,
     #[serde(default)]
     pub description_extras: DescriptionExtras,
+    /// The AI disclosure from the structured description, when the video
+    /// carries one; `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_disclosure: Option<AiDisclosure>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -370,6 +374,10 @@ pub struct StreamVariant {
     pub width: Option<u64>,
     pub height: Option<u64>,
     pub fps: Option<u64>,
+    /// Whether the format is HDR, from its color info (PQ or HLG transfer).
+    /// `false` for SDR formats and for answers that carry no color info.
+    #[serde(default)]
+    pub is_hdr: bool,
     pub bitrate: Option<u64>,
     pub content_length: Option<u64>,
     pub is_default: bool,
@@ -434,4 +442,18 @@ pub struct MusicHomeChip {
 pub struct PaidPromotionLabel {
     pub text: Option<String>,
     pub duration_ms: u64,
+}
+
+/// The AI disclosure a video carries when its creator said sounds or visuals
+/// were altered or generated: the server's own label and detail, plus the
+/// Learn more link the structured description attaches to it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiDisclosure {
+    /// "Made with AI".
+    pub label: String,
+    /// "Sounds or visuals were altered or fully generated.", without the
+    /// linked "Learn more" run.
+    pub detail: Option<String>,
+    pub learn_more_url: Option<String>,
 }

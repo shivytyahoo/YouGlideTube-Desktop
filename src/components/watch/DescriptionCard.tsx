@@ -11,6 +11,7 @@ import { useUiStore } from "../../store/useUiStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { rememberView } from "../../lib/chaptersPanelMemory";
 import type { DescriptionCardProps } from "./types";
+import { useRichTargetHandler } from "../../lib/useRichTargetHandler";
 import { formatUploadDate } from "../../lib/publishedDate";
 import { useDateDisplaySettings } from "../../lib/useDateDisplaySettings";
 
@@ -35,6 +36,8 @@ export function DescriptionCard({ currentVideo, videoData }: DescriptionCardProp
   const captions = usePlayerStore((s) => s.captions);
 
   const description = videoData?.description || "";
+  const aiDisclosure = videoData?.aiDisclosure ?? null;
+  const openTarget = useRichTargetHandler();
   const viewCount = videoData?.viewCountText || currentVideo.viewCountText || null;
   const likeCount = videoData?.likeCountText || null;
   const chapters = videoData?.chapters || [];
@@ -86,6 +89,30 @@ export function DescriptionCard({ currentVideo, videoData }: DescriptionCardProp
       </div>
 
       {expanded && videoData?.descriptionExtras && <DescriptionExtras extras={videoData.descriptionExtras} />}
+
+      {expanded && aiDisclosure && (
+        <div className="mt-4 border-t border-chrome-neutral-800 pt-4">
+          <span className="text-xs font-semibold uppercase tracking-widest text-chrome-neutral-500">
+            {getString("description_ai_heading")}
+          </span>
+          <p className="mt-1 font-medium text-chrome-neutral-100">{aiDisclosure.label}</p>
+          {aiDisclosure.detail && (
+            <p className="mt-1 text-chrome-neutral-300">{aiDisclosure.detail}</p>
+          )}
+          {aiDisclosure.learnMoreUrl && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                openTarget({ kind: "url", url: aiDisclosure.learnMoreUrl! });
+              }}
+              className="mt-1 text-sm font-medium text-primary transition-opacity hover:opacity-80"
+            >
+              {getString("description_ai_learn_more")}
+            </button>
+          )}
+        </div>
+      )}
 
       {expanded && (chapters.length > 0 || hasTranscript) && (
         <div className="mt-3 space-y-1 border-t border-chrome-neutral-800 pt-3">

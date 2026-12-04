@@ -9,7 +9,7 @@ use crate::api::innertube::json::rich_text::{rich_text, unwrap_redirect};
 use crate::api::innertube::json::text::text_of;
 use crate::api::innertube::json::thumbnail::largest_url;
 use crate::models::rich_text::RichText;
-use crate::models::video::{CreatorLink, DescriptionExtras, Factoid, MusicCard};
+use crate::models::video::{AiDisclosure, CreatorLink, DescriptionExtras, Factoid, MusicCard};
 
 /// The description with its links. The watch answer's text can be a machine
 /// translation of the player's, so its offsets only apply when both read the
@@ -23,9 +23,10 @@ pub fn description_rich(next: &Value, shown: Option<&str>, video_id: &str) -> Op
     (shown.is_none_or(|shown| shown == rich.text) && !rich.spans.is_empty()).then_some(rich)
 }
 
-#[must_use]
-pub fn description_extras(next: &Value) -> DescriptionExtras {
-    let items: Vec<&Value> = next["engagementPanels"]
+/// The structured-description panel's items, shared by the extras and the AI
+/// disclosure below.
+fn structured_description_items(next: &Value) -> Vec<&Value> {
+    next["engagementPanels"]
         .as_array()
         .into_iter()
         .flatten()
@@ -35,7 +36,12 @@ pub fn description_extras(next: &Value) -> DescriptionExtras {
             panel["content"]["structuredDescriptionContentRenderer"]["items"].as_array()
         })
         .flatten()
-        .collect();
+        .collect()
+}
+
+#[must_use]
+pub fn description_extras(next: &Value) -> DescriptionExtras {
+    let items = structured_description_items(next);
     DescriptionExtras {
         factoids: items
             .iter()
@@ -86,6 +92,64 @@ fn music_card(card: &Value) -> Option<MusicCard> {
         artist: card["subtitle"].as_str().map(ToOwned::to_owned),
         album: text_of(&card["secondarySubtitle"]),
         thumbnail_url: largest_url(&card["image"]["sources"]),
+    })
+}
+
+/// The AI disclosure from the structured description, when the video carries
+/// one. Keyed off the view-model key, never the English text, so a translated
+/// answer still yields it; the label and detail are the server's own words.
+#[must_use]
+pub fn ai_disclosure(next: &Value) -> Option<AiDisclosure> {
+    let section = structured_description_items(next)
+        .into_iter()
+        .find_map(|item| item.get("howThisWasMadeSectionViewModel"))?;
+    let label = text_of(&section["bodyHeader"])?;
+    let body = &section["bodyText"];
+    let content = text_of(body).unwrap_or_default();
+    let runs: Vec<(usize, usize)> = body["commandRuns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|run| {
+            let start = run["startIndex"].as_u64()? as usize;
+            let length = run["length"].as_u64()? as usize;
+            Some((start, length))
+        })
+        .collect();
+    // The linked runs (the "Learn more" tail) are the link, not the detail:
+    // cut them out by character, since the server counts its offsets in
+    // UTF-16 code units and the detail is plain prose.
+    let detail = if runs.is_empty() {
+        content.trim().to_string()
+    } else {
+        let chars: Vec<char> = content.chars().collect();
+        let detail: String = chars
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                !runs.iter().any(|(start, length)| {
+                    *index >= *start && *index < start.saturating_add(*length)
+                })
+            })
+            .map(|(_, ch)| *ch)
+            .collect();
+        detail.trim().to_string()
+    };
+    let learn_more_url = body["commandRuns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|run| {
+            let command = &run["onTap"]["innertubeCommand"];
+            command["urlEndpoint"]["url"]
+                .as_str()
+                .or_else(|| command["commandMetadata"]["webCommandMetadata"]["url"].as_str())
+                .map(unwrap_redirect)
+        });
+    Some(AiDisclosure {
+        label,
+        detail: (!detail.is_empty()).then_some(detail),
+        learn_more_url,
     })
 }
 
@@ -165,6 +229,42 @@ mod tests {
                 url: "https://www.instagram.com/rick/".into(),
             }]
         );
+    }
+
+    #[test]
+    fn ai_disclosure_is_read_from_the_how_this_was_made_section() {
+        let next = with_panel(&json!([
+            { "howThisWasMadeSectionViewModel": {
+                "sectionTitle": { "content": "How this was made" },
+                "bodyHeader": { "content": "Made with AI" },
+                "bodyText": {
+                    "content": "Sounds or visuals were altered or fully generated. Learn more",
+                    "commandRuns": [{ "startIndex": 51, "length": 10, "onTap": { "innertubeCommand": {
+                        "urlEndpoint": { "url": "//support.google.com/youtube/answer/15447836?hl=en" }
+                    } } }]
+                },
+                "attributionText": {}
+            } }
+        ]));
+        assert_eq!(
+            ai_disclosure(&next),
+            Some(AiDisclosure {
+                label: "Made with AI".into(),
+                detail: Some("Sounds or visuals were altered or fully generated.".into()),
+                learn_more_url: Some(
+                    "https://support.google.com/youtube/answer/15447836?hl=en".into()
+                ),
+            })
+        );
+        // A video without the section carries no disclosure.
+        assert_eq!(ai_disclosure(&with_panel(&json!([]))), None);
+        // A section without its header is not a label.
+        let headerless = with_panel(&json!([
+            { "howThisWasMadeSectionViewModel": {
+                "bodyText": { "content": "Sounds or visuals were altered or fully generated." }
+            } }
+        ]));
+        assert_eq!(ai_disclosure(&headerless), None);
     }
 
     #[test]

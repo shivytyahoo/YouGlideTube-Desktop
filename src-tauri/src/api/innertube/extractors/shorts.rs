@@ -223,6 +223,48 @@ fn apply_reel_overlay(item: &mut ShortItem, answer: &Value) {
             }
         }
     }
+    // The sound pivot's destination: the audio-pivot panel's header names
+    // the track's own video through a watchEndpoint on its title and its
+    // image. Original audio has no such endpoint, so the pill stays plain.
+    if item.sound_audio_video_id.is_none() {
+        item.sound_audio_video_id = audio_pivot_video_id(answer);
+    }
+}
+
+/// The audio source video of a reel's sound, from the audio-pivot panel in
+/// the `reel_item_watch` answer. The search stays inside the panel header so
+/// a metadata row's channel link can never be mistaken for it.
+fn audio_pivot_video_id(answer: &Value) -> Option<String> {
+    let panel = answer["engagementPanels"]
+        .as_array()?
+        .iter()
+        .find(|panel| {
+            panel["engagementPanelSectionListRenderer"]["identifier"]["tag"]
+                == "engagement-panel-shorts-audio-pivot"
+        })?;
+    let header = &panel["engagementPanelSectionListRenderer"]["content"]["richGridRenderer"]["header"]
+        ["pageHeaderViewModel"];
+    first_watch_endpoint_video_id(&header["title"])
+        .or_else(|| first_watch_endpoint_video_id(&header["image"]))
+}
+
+/// The first `watchEndpoint.videoId` in document order, if any.
+fn first_watch_endpoint_video_id(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(id) = map
+                .get("watchEndpoint")
+                .and_then(|endpoint| endpoint.get("videoId"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            {
+                return Some(id.to_string());
+            }
+            map.values().find_map(first_watch_endpoint_video_id)
+        }
+        Value::Array(items) => items.iter().find_map(first_watch_endpoint_video_id),
+        _ => None,
+    }
 }
 
 /// Walk the `entries` array into Shorts, pruning ads, then resolve the next-page token.
@@ -319,6 +361,7 @@ fn parse_reel_entry(video_id: &str, endpoint: &Value) -> ShortItem {
         linked_video_title: None,
         sound_title: None,
         sound_thumbnail_url: None,
+        sound_audio_video_id: None,
     }
 }
 
@@ -531,6 +574,35 @@ mod tests {
         apply_reel_overlay(&mut item, &answer);
         assert_eq!(item.sound_title.as_deref(), Some("Midnight City - M83"));
         assert!(item.sound_thumbnail_url.is_some());
+
+        // The audio-pivot panel's header names the track's own video; the
+        // pill opens a Shorts feed seeded on it.
+        let panel_answer = json!({ "engagementPanels": [{ "engagementPanelSectionListRenderer": {
+            "identifier": { "tag": "engagement-panel-shorts-audio-pivot" },
+            "content": { "richGridRenderer": { "header": { "pageHeaderViewModel": {
+                "title": { "dynamicTextViewModel": { "text": { "content": "Midnight City - M83" },
+                    "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": {
+                        "watchEndpoint": { "videoId": "audiovideo0" }
+                    } } } } } }
+            } } } }
+        } }] });
+        let mut with_panel = parse_reel_entry("vid00000008", &Value::Null);
+        apply_reel_overlay(&mut with_panel, &panel_answer);
+        assert_eq!(
+            with_panel.sound_audio_video_id.as_deref(),
+            Some("audiovideo0")
+        );
+
+        // Original audio's panel names no video, so the pill stays plain.
+        let original_answer = json!({ "engagementPanels": [{ "engagementPanelSectionListRenderer": {
+            "identifier": { "tag": "engagement-panel-shorts-audio-pivot" },
+            "content": { "richGridRenderer": { "header": { "pageHeaderViewModel": {
+                "title": { "dynamicTextViewModel": { "text": { "content": "A Short's own title" } } }
+            } } } }
+        } }] });
+        let mut original = parse_reel_entry("vid00000009", &Value::Null);
+        apply_reel_overlay(&mut original, &original_answer);
+        assert_eq!(original.sound_audio_video_id, None);
 
         // A legacy pivot carries the same sound as a content description.
         let mut legacy = parse_reel_entry("vid00000007", &Value::Null);

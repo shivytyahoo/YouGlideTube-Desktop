@@ -15,6 +15,7 @@ import { SETTINGS } from "../../lib/settings/schema";
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { parseShortsUiMode, shortsOverlayStyle } from "../../lib/shortsOverlayStyle";
 import { ShortVideoSurface } from "./ShortVideoSurface";
+import { HdrBadge } from "../player/HdrBadge";
 import { ShortMetadata } from "./ShortMetadata";
 import { ShortActionBar } from "./ShortActionBar";
 import { ShortSidePanel } from "./ShortSidePanel";
@@ -128,6 +129,14 @@ export function ShortPlayer({
     activeRetryToken,
   );
 
+  // The playing stream's HDR state, same fallback as the watch player: the
+  // chosen quality, else the default, else the first variant.
+  const hdrVariant =
+    variants.find((variant) => variant.id === selectedQualityId) ??
+    variants.find((variant) => variant.isDefault) ??
+    variants[0] ??
+    null;
+
   // A Short whose stream can't be resolved is skipped so the feed never stalls.
   useEffect(() => {
     if (!active || !unavailable || loading) return;
@@ -203,6 +212,10 @@ export function ShortPlayer({
                 onUnavailable();
               }}
             />
+
+            {active && (
+              <HdrBadge variant={hdrVariant} playing={isPlaying} className="start-4 top-16" />
+            )}
 
             {active && loading && !dashUrl && !videoUrl && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center">

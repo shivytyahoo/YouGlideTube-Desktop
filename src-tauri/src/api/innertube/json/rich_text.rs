@@ -118,7 +118,11 @@ fn target(command: &Value, own_video_id: Option<&str>) -> Option<RichTarget> {
 /// recovers the destination the reader would expect to see and open.
 #[must_use]
 pub fn unwrap_redirect(url: &str) -> String {
-    let absolute = if url.starts_with('/') {
+    // A protocol-relative URL ("//support.google.com/...") is already
+    // absolute; joining it onto youtube.com would mangle it.
+    let absolute = if let Some(rest) = url.strip_prefix("//") {
+        format!("https://{rest}")
+    } else if url.starts_with('/') {
         format!("https://www.youtube.com{url}")
     } else {
         url.to_string()
@@ -220,5 +224,9 @@ mod tests {
             "https://example.com"
         );
         assert_eq!(unwrap_redirect("https://a.b/c"), "https://a.b/c");
+        assert_eq!(
+            unwrap_redirect("//support.google.com/youtube/answer/15447836?hl=en"),
+            "https://support.google.com/youtube/answer/15447836?hl=en"
+        );
     }
 }

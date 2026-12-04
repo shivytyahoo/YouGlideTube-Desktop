@@ -117,6 +117,15 @@ export interface RichText {
   emojis: RichEmoji[];
 }
 
+/** The AI disclosure a video carries when its creator said sounds or visuals were altered or generated. */
+export interface AiDisclosure {
+  /** "Made with AI", the server's own wording. */
+  label: string;
+  /** "Sounds or visuals were altered or fully generated.", without the linked "Learn more" run. */
+  detail?: string | null;
+  learnMoreUrl?: string | null;
+}
+
 export interface DescriptionExtras {
   /** Headline numbers: "19M" "Likes". */
   factoids: { value: string; label: string }[];
@@ -196,6 +205,8 @@ export interface VideoDetails {
   /** The description with its links, when it could be read with them. */
   descriptionRich?: RichText | null;
   descriptionExtras?: DescriptionExtras;
+  /** The AI disclosure from the structured description, when the video carries one. */
+  aiDisclosure?: AiDisclosure | null;
 }
 
 export interface StreamInfo {
@@ -296,6 +307,8 @@ export interface StreamVariant {
   width?: number | null;
   height?: number | null;
   fps?: number | null;
+  /** Whether the format is HDR, from its color info (PQ or HLG transfer). */
+  isHdr?: boolean | null;
   bitrate?: number | null;
   contentLength?: number | null;
   isDefault: boolean;

@@ -8,6 +8,9 @@ A fixes release on top of 1.0.5.
 - Tapping a tab again fetches fresh videos every time: Home, Music, Shorts, Explore, Subscriptions and every other tab re-fetch from the server on a re-tap, instead of only scrolling back to the top or showing the same cached list
 - Player video no longer dims on hover or pause: the controls scrim used to darken the whole picture whenever the controls showed, so hovering the video or pausing it made the video itself look darker; the scrim now sits only behind the control bar, and the buffering spinner no longer darkens the picture either
 - Mini player, picture-in-picture and minimise-to-floating transitions are now seamless: the pop-out player warms up silently at the live position while the main window keeps playing, the swap no longer re-seeks when the pop-out is already there, and returning to the main window reuses the pop-out's resolved stream instead of resolving again, so playback keeps its exact position, speed, volume and quality with no stutter, audio drop or disappearing video
+- Videos that disclose AI use now say so: "Made with AI" shows under the title on the watch page and on Shorts, and the expanded description has a "How this content was made" section with the detail and a Learn more link
+- Credited songs are now a tap away from their track: tapping a song in a video's description opens the song's own page (or the music search for it when it has none), with a play button on the card to play it straight away; on Shorts, the sound pill opens a Shorts feed of reels using that sound when the sound is a track of its own, and stays plain for original audio
+- HDR videos now show a small "HDR" badge in the top-left corner of the video, with "60fps" added when the stream runs at 60fps, but only while the video plays on a display that can actually do HDR
 
 ## 1.0.5 — 2026-12-01
 

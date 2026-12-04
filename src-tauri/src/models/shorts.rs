@@ -28,6 +28,11 @@ pub struct ShortItem {
     pub sound_title: Option<String>,
     #[serde(default)]
     pub sound_thumbnail_url: Option<String>,
+    /// The audio source video the sound pivot opens: the `watchEndpoint`
+    /// video id in the audio-pivot panel's header, when the reel's sound is
+    /// a track of its own instead of the channel's original audio.
+    #[serde(default)]
+    pub sound_audio_video_id: Option<String>,
 }
 
 /// A page of Shorts plus the continuation token for the next batch.
@@ -87,6 +92,7 @@ impl ShortItem {
             linked_video_title: None,
             sound_title: None,
             sound_thumbnail_url: None,
+            sound_audio_video_id: None,
         }
     }
 }
