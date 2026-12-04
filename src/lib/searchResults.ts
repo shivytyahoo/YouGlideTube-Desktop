@@ -105,6 +105,28 @@ export function withoutHidden(results: CombinedSearchResults, hidden: SearchExcl
   };
 }
 
+/** Drops videos proven AI-disclosed from every video list; unknown videos stay visible. */
+export function withoutAiDisclosed(results: CombinedSearchResults, disclosed: ReadonlySet<string>): CombinedSearchResults {
+  if (disclosed.size === 0) return results;
+  const visible = <T extends { id: string }>(videos: T[]) =>
+    videos.filter((video) => !disclosed.has(video.id));
+  const top = results.topResult;
+  const topDisclosed = top?.kind === "video" && disclosed.has(top.item.id);
+  return {
+    ...results,
+    topResult: topDisclosed ? null : top,
+    videos: visible(results.videos),
+    live: visible(results.live),
+    shorts: visible(results.shorts),
+    shortsShelves: results.shortsShelves
+      .map((shelf) => ({ ...shelf, shorts: visible(shelf.shorts) }))
+      .filter((shelf) => shelf.shorts.length > 0),
+    shelves: results.shelves
+      .map((shelf) => ({ ...shelf, videos: visible(shelf.videos) }))
+      .filter((shelf) => shelf.videos.length > 0),
+  };
+}
+
 /**
  * Keeps what the watch filter asks for. Channels and playlists have no watched state: they stay
  * under Unwatched, where they are still new, and go under Watched, which is a list of videos.

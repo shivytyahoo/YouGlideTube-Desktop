@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
+pub mod ai_disclosure_cache;
 pub mod cache;
 pub mod download_collections;
 pub mod download_jobs;

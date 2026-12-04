@@ -42,6 +42,7 @@ export function WatchMetadata({
   // The generic "AI" badge is the same disclosure as the label below, so it
   // is dropped once the label renders instead of showing twice.
   const aiDisclosure = videoData?.aiDisclosure ?? null;
+  const autoDubbedDisclosure = videoData?.autoDubbedDisclosure ?? null;
   const badges = (videoData?.badges ?? []).filter(
     (badge) => !(aiDisclosure && badge === "AI"),
   );
@@ -145,6 +146,13 @@ export function WatchMetadata({
         <div className="-mt-1 flex items-center gap-1.5 text-xs font-medium text-chrome-neutral-300">
           <Info size={14} className="shrink-0 text-chrome-neutral-400" />
           <span>{aiDisclosure.label}</span>
+        </div>
+      )}
+
+      {autoDubbedDisclosure && (
+        <div className="-mt-1 flex items-center gap-1.5 text-xs font-medium text-chrome-neutral-300">
+          <Info size={14} className="shrink-0 text-chrome-neutral-400" />
+          <span>{autoDubbedDisclosure.label}</span>
         </div>
       )}
 

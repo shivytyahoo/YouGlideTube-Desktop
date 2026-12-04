@@ -1607,6 +1607,8 @@
   "settings_remove_watched_watch_later_desc": "Take videos out of Watch later once you finish them",
   "settings_show_shorts_content": "Show Shorts",
   "settings_show_shorts_content_desc": "Hide Shorts everywhere. Saved Shorts and history are kept.",
+  "settings_ai_filter": "AI Filter",
+  "settings_ai_filter_desc": "Hide videos disclosed as made with AI from Home, search, Shorts, Explore, Subscriptions and Up Next",
   "settings_show_hdr_badge": "Show HDR badge",
   "settings_show_hdr_badge_desc": "Briefly show an HDR badge in the top-left corner when an HDR video starts playing",
   "settings_show_music_content": "Show Music",

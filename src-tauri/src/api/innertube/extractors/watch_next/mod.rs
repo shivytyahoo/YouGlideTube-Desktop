@@ -26,7 +26,10 @@ use crate::errors::{AppError, AppResult};
 use crate::models::video::RelatedPage;
 
 pub use chapters::{chapters, description_chapters, heatmap};
-pub use description::{ai_disclosure, description_extras, description_rich};
+pub use description::{
+    ClassifiedDisclosure, DisclosureKind, ai_disclosure, auto_dubbed_disclosure,
+    description_extras, description_rich, how_this_was_made,
+};
 pub use owner::{WatchOwner, owner};
 pub use primary::{WatchPrimary, primary};
 

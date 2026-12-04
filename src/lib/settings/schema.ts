@@ -75,6 +75,8 @@ export const SETTINGS = {
   HOVER_DIM: "hover_dim",
   /** Briefly show an HDR badge when an HDR video starts playing. Default on. */
   SHOW_HDR_BADGE: "show_hdr_badge",
+  /** Hide videos the creator disclosed as made with AI. Default off. */
+  AI_FILTER: "ai_filter",
   SUBS_SHORTS_SHELF: "subs_shorts_shelf",
   HOME_LAYOUT: "home_layout",
   SHARE_WITHOUT_TEXT: "share_without_text",
@@ -643,6 +645,8 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.HOME_FEED_ENABLED, "content", true, "wired"),
   bool(SETTINGS.SHOW_APP_LOGO_ICON, "content", true, "wired"),
   bool(SETTINGS.SHORTS_CONTENT_ENABLED, "content", true, "wired"),
+  /** Hide videos disclosed as made with AI. Default off. */
+  bool(SETTINGS.AI_FILTER, "content", false, "wired"),
   bool(SETTINGS.CHANNEL_SHORTS_TAB_WHEN_HIDDEN, "content", false, "wired"),
   bool(SETTINGS.SHORTS_SHELF_ENABLED, "content", true, "wired"),
   bool(SETTINGS.HOME_SHORTS_SHELF_ENABLED, "content", true, "wired"),

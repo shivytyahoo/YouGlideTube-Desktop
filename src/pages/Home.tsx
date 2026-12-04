@@ -9,6 +9,7 @@ import { usePlayerStore } from "../store/usePlayerStore";
 import { getString } from "../lib/i18n/index";
 import { SETTINGS } from "../lib/settings/schema";
 import { useHomeFeed } from "../lib/useHomeFeed";
+import { useAiFilteredItems } from "../lib/useAiFilter";
 import { useContinueWatching } from "../lib/useContinueWatching";
 import { useFeedVisibilityFilter } from "../lib/useWatchedFilter";
 import { useGridStyle } from "../lib/useGridColumns";
@@ -113,10 +114,11 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   );
   // The Watched chip exists to show what was watched, whatever "Hide watched videos" says.
   const chipHidden = chips.selected === WATCHED_CHIP ? isHiddenFromRewatch : isHidden;
-  const chipVideos = useMemo(
+  const chipVideosRaw = useMemo(
     () => (chips.feed?.status === "ready" ? chips.feed.cards.filter((card) => !chipHidden(card)) : []),
     [chips.feed, chipHidden],
   );
+  const chipVideos = useAiFilteredItems(chipVideosRaw, chips.feed?.status === "ready");
   const chipMixes = useMemo(
     () => (chips.feed?.status === "ready" ? visibleHomeMixes(chips.feed.mixes, isHiddenFromRewatch) : []),
     [chips.feed, isHiddenFromRewatch],
@@ -144,7 +146,8 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   });
 
   // Cards the viewer hid leave at once; the backend drops them from its next pages too.
-  const visibleVideos = useMemo(() => snapshot.cards.filter((card) => !isHidden(card)), [snapshot.cards, isHidden]);
+  const visibleVideosRaw = useMemo(() => snapshot.cards.filter((card) => !isHidden(card)), [snapshot.cards, isHidden]);
+  const visibleVideos = useAiFilteredItems(visibleVideosRaw, !snapshot.loading);
   const feedIndex = useMemo(
     () => new Map(snapshot.cards.map((card, index) => [card.id, index])),
     [snapshot.cards],

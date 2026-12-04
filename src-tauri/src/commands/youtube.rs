@@ -2,10 +2,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
 use sqlx::SqlitePool;
 use tauri::State;
 use tracing::{debug, info};
 
+use crate::api::http::bounded_join;
 use crate::api::innertube::core::clients;
 use crate::api::innertube::extractors::resolve::ResolvedEndpoint;
 use crate::errors::{AppResult, ErrorResponse};
@@ -346,6 +348,81 @@ pub async fn get_video_details(
         .get_video_details(&video_id)
         .await
         .map_err(ErrorResponse::from)
+}
+
+/// One proven AI-disclosure answer: `is_ai_disclosed` false means checked
+/// and not disclosed. Videos whose check failed are absent, never guessed.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiDisclosureStatus {
+    pub video_id: String,
+    pub is_ai_disclosed: bool,
+}
+
+/// How many ids one call checks, and how many `/next` fetches run at once:
+/// the frontend asks per feed page, after the page has rendered.
+const AI_DISCLOSURE_CHECK_LIMIT: usize = 40;
+const AI_DISCLOSURE_CONCURRENCY: usize = 4;
+
+/// Proven AI-disclosure answers for `video_ids`, from the cache first.
+/// Uncached ids are checked against their watch-page answer, at most four
+/// fetches at once, and the fresh answers are cached. A failed check leaves
+/// its video out, so the frontend keeps showing it.
+#[tauri::command]
+pub async fn check_ai_disclosure(
+    video_ids: Vec<String>,
+    pool: State<'_, SqlitePool>,
+    youtube_service: State<'_, YoutubeService>,
+) -> Result<Vec<AiDisclosureStatus>, ErrorResponse> {
+    let mut ids: Vec<String> = video_ids
+        .into_iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.truncate(AI_DISCLOSURE_CHECK_LIMIT);
+    let mut answers = crate::db::ai_disclosure_cache::lookup(&pool, &ids)
+        .await
+        .map_err(ErrorResponse::from)?;
+    let uncached: Vec<String> = ids
+        .iter()
+        .filter(|id| !answers.contains_key(id.as_str()))
+        .cloned()
+        .collect();
+    if !uncached.is_empty() {
+        let checked: Vec<(String, Option<bool>)> =
+            bounded_join(uncached, AI_DISCLOSURE_CONCURRENCY, |video_id| async {
+                let disclosed = youtube_service.check_ai_disclosure(&video_id).await.ok();
+                (video_id, disclosed)
+            })
+            .await;
+        let fresh: Vec<(String, bool)> = checked
+            .into_iter()
+            .filter_map(|(id, disclosed)| disclosed.map(|disclosed| (id, disclosed)))
+            .collect();
+        if !fresh.is_empty() {
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as i64)
+                .unwrap_or(0);
+            crate::db::ai_disclosure_cache::remember(&pool, &fresh, now_ms)
+                .await
+                .map_err(ErrorResponse::from)?;
+            for (id, disclosed) in fresh {
+                answers.insert(id, disclosed);
+            }
+        }
+    }
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| {
+            answers.get(&id).map(|disclosed| AiDisclosureStatus {
+                video_id: id,
+                is_ai_disclosed: *disclosed,
+            })
+        })
+        .collect())
 }
 
 #[tauri::command]

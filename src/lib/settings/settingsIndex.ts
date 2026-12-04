@@ -262,6 +262,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "settings_remove_watched_watch_later", summary: "settings_remove_watched_watch_later_desc", keywords: ["watch later"] },
     { title: "settings_blocked_mode", summary: "settings_blocked_mode_desc" },
     { title: "settings_show_shorts_content", summary: "settings_show_shorts_content_desc", keywords: ["hide shorts", "no shorts"] },
+    { title: "settings_ai_filter", summary: "settings_ai_filter_desc", keywords: ["ai", "artificial intelligence", "generated"] },
     { title: "settings_channel_shorts_tab", summary: "settings_channel_shorts_tab_desc" },
     { title: "settings_disable_shorts_player", summary: "settings_disable_shorts_player_desc" },
     { title: "settings_shorts_playback_mode", summary: "settings_shorts_playback_mode_desc" },

@@ -41,6 +41,7 @@ export function ContentTab() {
   const [watchedThreshold, setWatchedThreshold] = usePreference(SETTINGS.WATCHED_THRESHOLD);
   const [showWatchProgress, setShowWatchProgress] = useBoolPref(SETTINGS.SHOW_WATCH_PROGRESS, true);
   const [shortsContent, setShortsContent] = useBoolPref(SETTINGS.SHORTS_CONTENT_ENABLED, true);
+  const [aiFilter, setAiFilter] = useBoolPref(SETTINGS.AI_FILTER, false);
   const [channelShortsTab, setChannelShortsTab] = useBoolPref(SETTINGS.CHANNEL_SHORTS_TAB_WHEN_HIDDEN, false);
   const [hideSeen, setHideSeen] = useBoolPref(SETTINGS.HIDE_SEEN_VIDEOS, false);
   const [removeWatched, setRemoveWatched] = useBoolPref(SETTINGS.REMOVE_WATCHED_FROM_WATCH_LATER, false);
@@ -187,6 +188,7 @@ export function ContentTab() {
 
       <SettingsGroup title={getString('shorts')}>
         <SettingItem title={getString('settings_show_shorts_content')} description={getString('settings_show_shorts_content_desc')}><ToggleSwitch checked={shortsContent} onChange={setShortsContent} /></SettingItem>
+        <SettingItem title={getString('settings_ai_filter')} description={getString('settings_ai_filter_desc')}><ToggleSwitch checked={aiFilter} onChange={setAiFilter} /></SettingItem>
         <SettingItem title={getString('settings_channel_shorts_tab')} description={getString('settings_channel_shorts_tab_desc')} disabled={shortsContent}><ToggleSwitch checked={channelShortsTab} onChange={setChannelShortsTab} disabled={shortsContent} /></SettingItem>
         <SettingItem title={getString('settings_disable_shorts_player')} description={getString('settings_disable_shorts_player_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.DISABLE_SHORTS_PLAYER)}><ToggleSwitch checked={disableShorts} onChange={setDisableShorts} disabled={isSettingDisabledUntilWired(SETTINGS.DISABLE_SHORTS_PLAYER)} /></SettingItem>
         <SettingItem title={getString('settings_shorts_playback_mode')} description={getString('settings_shorts_playback_mode_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.SHORTS_PLAYBACK_MODE)}>

@@ -10,6 +10,7 @@ import { getString } from '../lib/i18n/index';
 import { EXPLORE_DESTINATIONS, exploreDestinationFrom, shelvesWithShorts, useExplore } from '../lib/useExplore';
 import { useSearchParams } from 'react-router-dom';
 import { useShortsEnabled, videosWithShorts } from '../lib/useShortsContent';
+import { useAiDisclosedIds } from '../lib/useAiFilter';
 import { useInfiniteScroll } from '../lib/useInfiniteScroll';
 import { REGION_OPTIONS } from '../lib/regionOptions';
 import type { VideoSummary } from '../types/video';
@@ -27,8 +28,26 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
   const explore = useExplore(exploreDestinationFrom(searchParams.get('d')));
   const { page, loading, error, seeAll, region } = explore;
   const shortsEnabled = useShortsEnabled();
-  const shelves = useMemo(() => shelvesWithShorts(page?.shelves ?? [], shortsEnabled), [page, shortsEnabled]);
-  const seeAllVideos = useMemo(() => videosWithShorts(seeAll?.videos ?? [], shortsEnabled), [seeAll?.videos, shortsEnabled]);
+  const shelvesRaw = useMemo(() => shelvesWithShorts(page?.shelves ?? [], shortsEnabled), [page, shortsEnabled]);
+  const seeAllVideosRaw = useMemo(() => videosWithShorts(seeAll?.videos ?? [], shortsEnabled), [seeAll?.videos, shortsEnabled]);
+  const exploreVideoIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const shelf of shelvesRaw) for (const video of shelf.videos) if (video.id) ids.add(video.id);
+    for (const video of seeAllVideosRaw) if (video.id) ids.add(video.id);
+    return [...ids];
+  }, [shelvesRaw, seeAllVideosRaw]);
+  const aiDisclosed = useAiDisclosedIds(exploreVideoIds, !loading && !seeAll?.loading);
+  const shelves = useMemo(
+    () =>
+      aiDisclosed.size === 0
+        ? shelvesRaw
+        : shelvesRaw.map((shelf) => ({ ...shelf, videos: shelf.videos.filter((video) => !aiDisclosed.has(video.id)) })),
+    [shelvesRaw, aiDisclosed],
+  );
+  const seeAllVideos = useMemo(
+    () => (aiDisclosed.size === 0 ? seeAllVideosRaw : seeAllVideosRaw.filter((video) => !aiDisclosed.has(video.id))),
+    [seeAllVideosRaw, aiDisclosed],
+  );
 
   const sentinelRef = useInfiniteScroll({
     hasNextPage: Boolean(seeAll?.continuation),

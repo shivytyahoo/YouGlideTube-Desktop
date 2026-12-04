@@ -11,6 +11,7 @@ import {
   withWatchState,
   withoutHidden,
   withoutShorts,
+  withoutAiDisclosed,
   type CombinedSearchResults,
 } from './searchResults';
 import type { ArtistItem } from '../types/music';
@@ -249,5 +250,25 @@ describe('post strips', () => {
     };
     const visible = withoutHidden(results, { videoIds: new Set(), channelIds: new Set(['UCblocked']) });
     expect(visible.postShelves.map((shelf) => shelf.posts.map((p) => p.id))).toEqual([['p2']]);
+  });
+});
+
+describe('withoutAiDisclosed', () => {
+  it('drops proven AI videos from every video list and keeps the unknown ones', () => {
+    const results = {
+      ...emptyResults(),
+      videos: [v('ai-video'), v('plain-video')],
+      live: [v('ai-live')],
+      shelves: [{ title: 'More', afterId: null, videos: [v('ai-video'), v('shelf-video')] }],
+    };
+    const visible = withoutAiDisclosed(results, new Set(['ai-video', 'ai-live']));
+    expect(visible.videos.map((video) => video.id)).toEqual(['plain-video']);
+    expect(visible.live).toEqual([]);
+    expect(visible.shelves.map((shelf) => shelf.videos.map((video) => video.id))).toEqual([['shelf-video']]);
+  });
+
+  it('keeps everything when nothing is proven', () => {
+    const results = { ...emptyResults(), videos: [v('a')] };
+    expect(withoutAiDisclosed(results, new Set())).toBe(results);
   });
 });

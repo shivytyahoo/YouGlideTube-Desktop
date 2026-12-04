@@ -17,6 +17,7 @@ import { Button } from "../components/ui/Button";
 import { VideoGrid } from "../components/video/VideoGrid";
 import { getString } from "../lib/i18n/index";
 import { itemsOfLayout, layoutForKind, tabForSection, visibleTabs, type ChannelLayout } from "../lib/channelPage";
+import { useAiDisclosedIds } from "../lib/useAiFilter";
 import { useChannelFeed, type ChannelFeedRequest } from "../lib/useChannelFeed";
 import { useChannelPage } from "../lib/useChannelPage";
 import { useChannelWatched } from "../lib/useChannelWatched";
@@ -218,6 +219,36 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
     };
   }, [layout, channelId, feed.feed, request]);
 
+  // AI-disclosed videos leave the tab lists and the Home sections once the
+  // background check proves them; unproven videos stay visible.
+  const feedItems = feed.feed?.items ?? [];
+  const feedSections = feed.feed?.sections ?? [];
+  const channelVideoIds = useMemo(() => {
+    const ids = new Set<string>();
+    const add = (item: ChannelItem) => {
+      if ((item.type === "video" || item.type === "short") && item.id) ids.add(item.id);
+    };
+    for (const item of feedItems) add(item);
+    for (const section of feedSections) for (const item of section.items) add(item);
+    return [...ids];
+  }, [feedItems, feedSections]);
+  const aiDisclosedChannel = useAiDisclosedIds(channelVideoIds, !feed.loading);
+  const isAiHiddenChannel = (item: ChannelItem) =>
+    (item.type === "video" || item.type === "short") && aiDisclosedChannel.has(item.id);
+  const items = useMemo(
+    () => (aiDisclosedChannel.size === 0 ? feedItems : feedItems.filter((item) => !isAiHiddenChannel(item))),
+    [feedItems, aiDisclosedChannel],
+  );
+  const sections = useMemo(
+    () =>
+      aiDisclosedChannel.size === 0
+        ? feedSections
+        : feedSections
+            .map((section) => ({ ...section, items: section.items.filter((item) => !isAiHiddenChannel(item)) }))
+            .filter((section) => section.items.length > 0),
+    [feedSections, aiDisclosedChannel],
+  );
+
   if (loading && !details) return <ChannelPageSkeleton />;
 
   if (failed || !details) {
@@ -241,7 +272,6 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
     setSearchQuery("");
     setActiveSearch("");
   };
-  const items = feed.feed?.items ?? [];
 
   return (
     <div className="relative flex-grow bg-background pb-24">
@@ -286,7 +316,7 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
           </EmptyState>
         ) : isHome ? (
           <ChannelHome
-            sections={feed.feed?.sections ?? []}
+            sections={sections}
             watched={watched}
             canSeeAll={canSeeAll}
             onSeeAll={openSeeAll}

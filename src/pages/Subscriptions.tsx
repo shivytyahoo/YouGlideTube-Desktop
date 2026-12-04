@@ -29,6 +29,7 @@ import { useBoolPref, usePreference } from "../lib/usePreference";
 import { useShortsEnabled } from "../lib/useShortsContent";
 import { isVideoOfChannel } from "../lib/subscriptionFeedMerge";
 import { sortSubscriptions, type SubscriptionSortMode } from "../lib/subscriptionSort";
+import { useAiFilteredItems } from "../lib/useAiFilter";
 import { useUnplayableVideoIds } from "../lib/useUnplayableVideoIds";
 import { useFinishedShortIds, useSubscriptionsHiddenFilter } from "../lib/useWatchedFilter";
 import { splitSubscriptionFeed } from "../lib/subscriptionFeedSplit";
@@ -275,17 +276,18 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
     });
   }, [isHidden, query, selectedChannelId, selectedGroup, unplayableIds, videos]);
 
+  const aiFilteredVideos = useAiFilteredItems(filteredVideos, !feedLoading);
 
   const { shortsForShelf, regularVideos } = useMemo(
     () =>
-      splitSubscriptionFeed(filteredVideos, {
+      splitSubscriptionFeed(aiFilteredVideos, {
         showShorts: showSubscriptionShorts,
         showLive: showSubscriptionLive,
         showVideos: showSubscriptionVideos,
         excludedShortChannels: shortsExcludedChannels,
         finishedShorts,
       }),
-    [filteredVideos, finishedShorts, shortsExcludedChannels, showSubscriptionLive, showSubscriptionShorts, showSubscriptionVideos],
+    [aiFilteredVideos, finishedShorts, shortsExcludedChannels, showSubscriptionLive, showSubscriptionShorts, showSubscriptionVideos],
   );
 
   const videoKeys = useMemo(() => uniqueVideoKeys(regularVideos), [regularVideos]);

@@ -69,6 +69,11 @@ impl YoutubeService {
         self.extractor.get_video_details(video_id).await
     }
 
+    /// Whether `video_id` carries the creator's AI disclosure.
+    pub async fn check_ai_disclosure(&self, video_id: &str) -> AppResult<bool> {
+        self.extractor.check_ai_disclosure(video_id).await
+    }
+
     pub async fn get_video_basics(&self, video_id: &str) -> AppResult<VideoBasics> {
         self.extractor.get_video_basics(video_id).await
     }

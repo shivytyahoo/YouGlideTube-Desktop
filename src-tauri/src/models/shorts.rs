@@ -33,6 +33,14 @@ pub struct ShortItem {
     /// a track of its own instead of the channel's original audio.
     #[serde(default)]
     pub sound_audio_video_id: Option<String>,
+    /// The reel carries the creator's AI disclosure ("How this was made").
+    /// Only serialized when true: false also means never checked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_ai_disclosed: bool,
+    /// The reel carries the creator's auto-dubbed disclosure. It is not AI:
+    /// the filter never hides on it. Only serialized when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_auto_dubbed_disclosed: bool,
 }
 
 /// A page of Shorts plus the continuation token for the next batch.
@@ -93,6 +101,8 @@ impl ShortItem {
             sound_title: None,
             sound_thumbnail_url: None,
             sound_audio_video_id: None,
+            is_ai_disclosed: false,
+            is_auto_dubbed_disclosed: false,
         }
     }
 }

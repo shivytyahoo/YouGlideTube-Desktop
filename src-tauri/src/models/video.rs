@@ -272,9 +272,13 @@ pub struct VideoDetails {
     #[serde(default)]
     pub description_extras: DescriptionExtras,
     /// The AI disclosure from the structured description, when the video
-    /// carries one; `None` otherwise.
+    /// carries one; `None` otherwise. Auto-dubbed alone is not AI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_disclosure: Option<AiDisclosure>,
+    /// The auto-dubbed disclosure from the structured description, when the
+    /// video carries one. It is not AI: the filter never hides on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_dubbed_disclosure: Option<AiDisclosure>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

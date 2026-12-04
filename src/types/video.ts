@@ -207,6 +207,8 @@ export interface VideoDetails {
   descriptionExtras?: DescriptionExtras;
   /** The AI disclosure from the structured description, when the video carries one. */
   aiDisclosure?: AiDisclosure | null;
+  /** The auto-dubbed disclosure, when the video carries one. It is not AI. */
+  autoDubbedDisclosure?: AiDisclosure | null;
 }
 
 export interface StreamInfo {

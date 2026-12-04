@@ -73,7 +73,7 @@ const NOTHING_FINISHED: ReadonlySet<string> = new Set();
 // reset the backend serves the same reel again.
 let lastRefreshNonceSeen = 0;
 
-export function visibleFetchedShorts<T extends Pick<ShortItem, "id"> & { channelId?: string | null }>(
+export function visibleFetchedShorts<T extends Pick<ShortItem, "id"> & { channelId?: string | null; isAiDisclosed?: boolean }>(
   items: T[],
   finished: ReadonlySet<string> = NOTHING_FINISHED,
 ): T[] {
@@ -84,9 +84,11 @@ export function visibleFetchedShorts<T extends Pick<ShortItem, "id"> & { channel
     watchedVideoIds,
   } = useFeedActionsStore.getState();
   const hideWatched = useAppSettingsStore.getState().values[SETTINGS.HIDE_WATCHED_SHORTS] !== "false";
+  const hideAiDisclosed = useAppSettingsStore.getState().values[SETTINGS.AI_FILTER] === "true";
   const suppressedCutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
 
   return items.filter((short) => {
+    if (hideAiDisclosed && short.isAiDisclosed) return false;
     if (dismissedVideoIds.has(short.id)) return false;
     if (hideWatched && (watchedVideoIds.has(short.id) || finished.has(short.id))) return false;
     const channelId = cleanChannelId(short.channelId);

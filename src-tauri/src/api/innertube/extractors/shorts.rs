@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::api::innertube::InnertubeClient;
 use crate::api::innertube::core::clients;
+use crate::api::innertube::extractors::watch_next;
 use crate::api::innertube::json::text::text_of;
 use crate::api::innertube::json::thumbnail::{largest_url, normalize_youtube_image_url};
 use crate::errors::AppResult;
@@ -229,6 +230,16 @@ fn apply_reel_overlay(item: &mut ShortItem, answer: &Value) {
     if item.sound_audio_video_id.is_none() {
         item.sound_audio_video_id = audio_pivot_video_id(answer);
     }
+    // The "How this was made" sections in the same answer, each classified:
+    // AI and auto-dubbed are different disclosures, and only AI feeds the
+    // filter. A reel without the section keeps whatever it had: an overlay
+    // answer that never mentions it proves nothing.
+    for classified in watch_next::how_this_was_made(answer) {
+        match classified.kind {
+            watch_next::DisclosureKind::Ai => item.is_ai_disclosed = true,
+            watch_next::DisclosureKind::AutoDubbed => item.is_auto_dubbed_disclosed = true,
+        }
+    }
 }
 
 /// The audio source video of a reel's sound, from the audio-pivot panel in
@@ -362,6 +373,8 @@ fn parse_reel_entry(video_id: &str, endpoint: &Value) -> ShortItem {
         sound_title: None,
         sound_thumbnail_url: None,
         sound_audio_video_id: None,
+        is_ai_disclosed: false,
+        is_auto_dubbed_disclosed: false,
     }
 }
 
@@ -616,5 +629,61 @@ mod tests {
         } } } });
         apply_reel_overlay(&mut legacy, &legacy_answer);
         assert_eq!(legacy.sound_title.as_deref(), Some("Original sound"));
+    }
+
+    #[test]
+    fn the_item_watch_overlay_reads_the_ai_disclosure() {
+        // The live reel answer names the panel by its identifier tag, not
+        // panelIdentifier, and the section sits among the description items.
+        let answer = json!({ "engagementPanels": [
+            { "engagementPanelSectionListRenderer": {
+                "identifier": { "tag": "engagement-panel-shorts-audio-pivot" },
+                "content": { "richGridRenderer": {} }
+            } },
+            { "engagementPanelSectionListRenderer": {
+                "identifier": { "tag": "engagement-panel-structured-description" },
+                "content": { "structuredDescriptionContentRenderer": { "items": [
+                    { "videoDescriptionHeaderRenderer": {} },
+                    { "howThisWasMadeSectionViewModel": {
+                        "bodyHeader": { "content": "Made with AI" }
+                    } }
+                ] } }
+            } }
+        ] });
+        let mut item = parse_reel_entry("vid00000010", &Value::Null);
+        assert!(!item.is_ai_disclosed);
+        assert!(!item.is_auto_dubbed_disclosed);
+        apply_reel_overlay(&mut item, &answer);
+        assert!(item.is_ai_disclosed);
+        assert!(!item.is_auto_dubbed_disclosed);
+
+        let mut plain = parse_reel_entry("vid00000011", &Value::Null);
+        apply_reel_overlay(&mut plain, &json!({ "engagementPanels": [] }));
+        assert!(!plain.is_ai_disclosed);
+        assert!(!plain.is_auto_dubbed_disclosed);
+        // An overlay that never mentions AI leaves the flag alone.
+        apply_reel_overlay(&mut plain, &json!({}));
+        assert!(!plain.is_ai_disclosed);
+        assert!(!plain.is_auto_dubbed_disclosed);
+
+        // Auto-dubbed alone is classified, never mistaken for AI: the
+        // filter must keep showing it.
+        let dubbed = json!({ "engagementPanels": [{ "engagementPanelSectionListRenderer": {
+            "identifier": { "tag": "engagement-panel-structured-description" },
+            "content": { "structuredDescriptionContentRenderer": { "items": [
+                { "howThisWasMadeSectionViewModel": {
+                    "bodyHeader": { "content": "Auto-dubbed" },
+                    "bodyText": { "content": "Audio tracks for some languages were automatically generated. Learn more",
+                        "commandRuns": [{ "startIndex": 62, "length": 10, "onTap": { "innertubeCommand": {
+                            "urlEndpoint": { "url": "//support.google.com/youtube/answer/15569972?hl=en" }
+                        } } }] }
+                    } }
+                ] } }
+            } }
+        ] });
+        let mut dubbed_item = parse_reel_entry("vid00000012", &Value::Null);
+        apply_reel_overlay(&mut dubbed_item, &dubbed);
+        assert!(!dubbed_item.is_ai_disclosed);
+        assert!(dubbed_item.is_auto_dubbed_disclosed);
     }
 }

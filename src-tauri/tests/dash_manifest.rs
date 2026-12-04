@@ -29,6 +29,7 @@ fn video_variant(height: u64, bitrate: u64) -> StreamVariant {
         width: Some(height * 16 / 9),
         height: Some(height),
         fps: Some(30),
+        is_hdr: false,
         bitrate: Some(bitrate),
         content_length: Some(1_000_000),
         is_default: height == 1080,

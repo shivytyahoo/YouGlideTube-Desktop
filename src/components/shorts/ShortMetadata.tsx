@@ -113,6 +113,13 @@ export function ShortMetadata({
         </span>
       )}
 
+      {details?.autoDubbedDisclosure && (
+        <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-chrome-black/60 px-2.5 py-1 text-xs font-medium text-chrome-neutral-300">
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          <span>{details.autoDubbedDisclosure.label}</span>
+        </span>
+      )}
+
       {short.linkedVideoId && (
         <button
           type="button"

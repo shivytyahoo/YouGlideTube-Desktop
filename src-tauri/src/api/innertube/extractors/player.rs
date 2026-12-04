@@ -2842,6 +2842,7 @@ impl InnertubeClient {
             description_rich,
             description_extras: watch_next::description_extras(next),
             ai_disclosure: watch_next::ai_disclosure(next),
+            auto_dubbed_disclosure: watch_next::auto_dubbed_disclosure(next),
             id,
         })
     }
@@ -2868,6 +2869,19 @@ impl InnertubeClient {
             .post_innertube("next", &clients::WEB, &mut payload)
             .await?;
         Ok(watch_next::related_page(&next))
+    }
+
+    /// Whether a video carries the creator's AI disclosure, from its `/next`
+    /// answer alone: list feeds carry no AI signal, so the filter checks
+    /// videos one `/next` fetch at a time. A failed fetch is an error, not a
+    /// "not disclosed" answer, so the caller keeps the video visible.
+    pub async fn check_ai_disclosure(&self, video_id: &str) -> AppResult<bool> {
+        let video_id_trimmed = video_id.trim();
+        if video_id_trimmed.is_empty() {
+            return Err(AppError::Validation("Video ID cannot be empty".into()));
+        }
+        let next = self.watch_next(video_id_trimmed).await?;
+        Ok(watch_next::ai_disclosure(next.as_ref()).is_some())
     }
 
     /// The related lane's next page.

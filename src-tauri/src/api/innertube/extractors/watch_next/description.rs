@@ -24,14 +24,18 @@ pub fn description_rich(next: &Value, shown: Option<&str>, video_id: &str) -> Op
 }
 
 /// The structured-description panel's items, shared by the extras and the AI
-/// disclosure below.
+/// disclosure below. The watch page names the panel by `panelIdentifier`;
+/// a reel answer names it by its identifier tag instead.
 fn structured_description_items(next: &Value) -> Vec<&Value> {
     next["engagementPanels"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|panel| &panel["engagementPanelSectionListRenderer"])
-        .filter(|panel| panel["panelIdentifier"] == "engagement-panel-structured-description")
+        .filter(|panel| {
+            panel["panelIdentifier"] == "engagement-panel-structured-description"
+                || panel["identifier"]["tag"] == "engagement-panel-structured-description"
+        })
         .filter_map(|panel| {
             panel["content"]["structuredDescriptionContentRenderer"]["items"].as_array()
         })
@@ -95,14 +99,76 @@ fn music_card(card: &Value) -> Option<MusicCard> {
     })
 }
 
-/// The AI disclosure from the structured description, when the video carries
-/// one. Keyed off the view-model key, never the English text, so a translated
-/// answer still yields it; the label and detail are the server's own words.
+/// What a "How this was made" section says. AI-made and auto-dubbed are
+/// different disclosures — an auto-dubbed video is not AI-made — so each
+/// section is classified on its own and never merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisclosureKind {
+    Ai,
+    AutoDubbed,
+}
+
+/// One "How this was made" section, classified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassifiedDisclosure {
+    pub kind: DisclosureKind,
+    pub disclosure: AiDisclosure,
+}
+
+/// Every "How this was made" section in the structured description, each
+/// classified. A video can carry both disclosures at once.
+#[must_use]
+pub fn how_this_was_made(next: &Value) -> Vec<ClassifiedDisclosure> {
+    structured_description_items(next)
+        .into_iter()
+        .filter_map(|item| item.get("howThisWasMadeSectionViewModel"))
+        .filter_map(|section| {
+            let disclosure = disclosure_from_section(section)?;
+            let kind = classify_disclosure(section, &disclosure)?;
+            Some(ClassifiedDisclosure { kind, disclosure })
+        })
+        .collect()
+}
+
+/// The AI disclosure alone, when the video carries one. Auto-dubbed alone
+/// is not AI: it yields `None` here.
 #[must_use]
 pub fn ai_disclosure(next: &Value) -> Option<AiDisclosure> {
-    let section = structured_description_items(next)
+    how_this_was_made(next)
         .into_iter()
-        .find_map(|item| item.get("howThisWasMadeSectionViewModel"))?;
+        .find(|classified| classified.kind == DisclosureKind::Ai)
+        .map(|classified| classified.disclosure)
+}
+
+/// The auto-dubbed disclosure alone, when the video carries one.
+#[must_use]
+pub fn auto_dubbed_disclosure(next: &Value) -> Option<AiDisclosure> {
+    how_this_was_made(next)
+        .into_iter()
+        .find(|classified| classified.kind == DisclosureKind::AutoDubbed)
+        .map(|classified| classified.disclosure)
+}
+
+/// The support answer a section's "Learn more" link points at decides what
+/// it is: 15447836 is the AI disclosure, 15569972 the auto-dubbed one. With
+/// no link, the English header decides; an unknown link is neither, never AI.
+fn classify_disclosure(section: &Value, disclosure: &AiDisclosure) -> Option<DisclosureKind> {
+    match &disclosure.learn_more_url {
+        Some(url) if url.contains("/answer/15447836") => Some(DisclosureKind::Ai),
+        Some(url) if url.contains("/answer/15569972") => Some(DisclosureKind::AutoDubbed),
+        Some(_) => None,
+        None => match text_of(&section["bodyHeader"]).as_deref() {
+            Some("Made with AI") => Some(DisclosureKind::Ai),
+            Some("Auto-dubbed") => Some(DisclosureKind::AutoDubbed),
+            _ => None,
+        },
+    }
+}
+
+/// The disclosure a "How this was made" section carries, unclassified.
+/// Keyed off the view-model key, never the English text, so a translated
+/// answer still yields it; the label and detail are the server's own words.
+fn disclosure_from_section(section: &Value) -> Option<AiDisclosure> {
     let label = text_of(&section["bodyHeader"])?;
     let body = &section["bodyText"];
     let content = text_of(body).unwrap_or_default();
@@ -265,6 +331,92 @@ mod tests {
             } }
         ]));
         assert_eq!(ai_disclosure(&headerless), None);
+    }
+
+    fn made_section(header: &str, body: &str, answer_id: Option<&str>) -> Value {
+        let runs = answer_id.map(|id| {
+            json!([{ "startIndex": body.len() - "Learn more".len(), "length": "Learn more".len(), "onTap": { "innertubeCommand": {
+                "urlEndpoint": { "url": format!("//support.google.com/youtube/answer/{id}?hl=en") }
+            } } }])
+        });
+        json!({ "howThisWasMadeSectionViewModel": {
+            "sectionTitle": { "content": "How this was made" },
+            "bodyHeader": { "content": header },
+            "bodyText": { "content": format!("{body} Learn more"), "commandRuns": runs.unwrap_or(json!([])) },
+            "attributionText": {}
+        } })
+    }
+
+    #[test]
+    fn auto_dubbed_is_not_ai_and_both_sections_are_kept() {
+        // The live auto-dubbed shape (eMc3JzSbD6k): same section key, its own
+        // support answer, no AI badge anywhere.
+        let dubbed = with_panel(&json!([made_section(
+            "Auto-dubbed",
+            "Audio tracks for some languages were automatically generated.",
+            Some("15569972"),
+        )]));
+        assert_eq!(ai_disclosure(&dubbed), None);
+        let auto_dubbed = auto_dubbed_disclosure(&dubbed);
+        assert_eq!(
+            auto_dubbed
+                .as_ref()
+                .map(|disclosure| disclosure.label.as_str()),
+            Some("Auto-dubbed")
+        );
+        assert_eq!(
+            auto_dubbed
+                .as_ref()
+                .and_then(|disclosure| disclosure.learn_more_url.as_deref()),
+            Some("https://support.google.com/youtube/answer/15569972?hl=en"),
+        );
+
+        // A video carrying both sections keeps both, unmerged.
+        let both = with_panel(&json!([
+            made_section(
+                "Made with AI",
+                "Sounds or visuals were altered or fully generated.",
+                Some("15447836"),
+            ),
+            made_section(
+                "Auto-dubbed",
+                "Audio tracks for some languages were automatically generated.",
+                Some("15569972"),
+            ),
+        ]));
+        assert_eq!(
+            how_this_was_made(&both)
+                .iter()
+                .map(|classified| classified.kind)
+                .collect::<Vec<_>>(),
+            [DisclosureKind::Ai, DisclosureKind::AutoDubbed],
+        );
+        assert!(ai_disclosure(&both).is_some());
+        assert!(auto_dubbed_disclosure(&both).is_some());
+
+        // No section means neither disclosure.
+        let neither = with_panel(&json!([]));
+        assert_eq!(how_this_was_made(&neither), []);
+        assert_eq!(ai_disclosure(&neither), None);
+        assert_eq!(auto_dubbed_disclosure(&neither), None);
+
+        // An unknown support answer is neither disclosure, never AI.
+        let unknown = with_panel(&json!([made_section(
+            "Made with AI",
+            "Sounds or visuals were altered or fully generated.",
+            Some("99999999"),
+        )]));
+        assert_eq!(how_this_was_made(&unknown), []);
+        assert_eq!(ai_disclosure(&unknown), None);
+
+        // With no link at all, the English header decides.
+        let header_only = with_panel(&json!([made_section(
+            "Auto-dubbed",
+            "Audio tracks for some languages were automatically generated.",
+            None,
+        )]));
+        assert_eq!(ai_disclosure(&header_only), None);
+        assert!(auto_dubbed_disclosure(&header_only).is_some());
     }
 
     #[test]

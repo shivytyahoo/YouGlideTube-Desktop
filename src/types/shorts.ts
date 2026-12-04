@@ -18,6 +18,10 @@ export interface ShortItem {
   soundThumbnailUrl?: string | null;
   /** The audio source video the sound pivot opens, when the reel's sound is a track of its own. */
   soundAudioVideoId?: string | null;
+  /** The reel carries the creator's AI disclosure. Absent means never checked. */
+  isAiDisclosed?: boolean;
+  /** The reel carries the creator's auto-dubbed disclosure. It is not AI. */
+  isAutoDubbedDisclosed?: boolean;
 }
 
 export interface ShortsFeed {

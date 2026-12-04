@@ -37,6 +37,7 @@ export function DescriptionCard({ currentVideo, videoData }: DescriptionCardProp
 
   const description = videoData?.description || "";
   const aiDisclosure = videoData?.aiDisclosure ?? null;
+  const autoDubbedDisclosure = videoData?.autoDubbedDisclosure ?? null;
   const openTarget = useRichTargetHandler();
   const viewCount = videoData?.viewCountText || currentVideo.viewCountText || null;
   const likeCount = videoData?.likeCountText || null;
@@ -105,6 +106,30 @@ export function DescriptionCard({ currentVideo, videoData }: DescriptionCardProp
               onClick={(event) => {
                 event.stopPropagation();
                 openTarget({ kind: "url", url: aiDisclosure.learnMoreUrl! });
+              }}
+              className="mt-1 text-sm font-medium text-primary transition-opacity hover:opacity-80"
+            >
+              {getString("description_ai_learn_more")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {expanded && autoDubbedDisclosure && (
+        <div className="mt-4 border-t border-chrome-neutral-800 pt-4">
+          <span className="text-xs font-semibold uppercase tracking-widest text-chrome-neutral-500">
+            {getString("description_ai_heading")}
+          </span>
+          <p className="mt-1 font-medium text-chrome-neutral-100">{autoDubbedDisclosure.label}</p>
+          {autoDubbedDisclosure.detail && (
+            <p className="mt-1 text-chrome-neutral-300">{autoDubbedDisclosure.detail}</p>
+          )}
+          {autoDubbedDisclosure.learnMoreUrl && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                openTarget({ kind: "url", url: autoDubbedDisclosure.learnMoreUrl! });
               }}
               className="mt-1 text-sm font-medium text-primary transition-opacity hover:opacity-80"
             >
