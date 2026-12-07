@@ -102,7 +102,7 @@ encoding_rs = "0.8"
 # so the system attributes notifications to "YouGlideTube" instead of PowerShell.
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"
-windows-registry = "0.100"
+windows-registry = "0.101"
 # Core Audio and the process snapshot name YouGlideTube's WebView2 audio in the volume mixer.
 windows = { version = "0.62", features = [
   "Foundation",
