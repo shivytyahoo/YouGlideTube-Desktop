@@ -232,7 +232,10 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
     for (const section of feedSections) for (const item of section.items) add(item);
     return [...ids];
   }, [feedItems, feedSections]);
-  const aiDisclosedChannel = useAiDisclosedIds(channelVideoIds, !feed.loading);
+  const { disclosed: aiDisclosedChannel, pending: aiPending } = useAiDisclosedIds(
+    channelVideoIds,
+    !feed.loading,
+  );
   const isAiHiddenChannel = (item: ChannelItem) =>
     (item.type === "video" || item.type === "short") && aiDisclosedChannel.has(item.id);
   const items = useMemo(
@@ -305,7 +308,7 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
 
         {!isHome && feed.feed && <ChannelFilters groups={feed.feed.filters} onSelect={selectFilter} />}
 
-        {feed.loading ? (
+        {feed.loading || aiPending ? (
           <TabSkeleton layout={layout} onPlay={onPlay} />
         ) : feed.failed ? (
           <EmptyState>

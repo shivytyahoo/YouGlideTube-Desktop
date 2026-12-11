@@ -1,6 +1,7 @@
 import { Loader2, MessageSquareText, RotateCcw } from "lucide-react";
 
 import { getString } from "../../lib/i18n/index";
+import { useAiFilteredPosts } from "../../lib/useAiPostFilter";
 import { useInfiniteScroll } from "../../lib/useInfiniteScroll";
 import { useSubscriptionPosts } from "../../lib/useSubscriptionPosts";
 import type { SubscribedChannel } from "../../store/useSubscriptionStore";
@@ -23,6 +24,15 @@ export function SubscriptionPostsFeed({ channels, feed }: SubscriptionPostsFeedP
     isLoading: posts.loading || posts.loadingMore,
     onLoadMore: posts.loadMore,
   });
+  const { posts: visiblePosts, pending: aiPending } = useAiFilteredPosts(
+    posts.items,
+    posts.items.length > 0,
+  );
+  const loading = (
+    <div className="flex items-center justify-center py-16">
+      <Loader2 className="animate-spin text-[var(--color-primary)]" size={28} />
+    </div>
+  );
   const failed = (
     <div className="flex flex-col items-center gap-3 rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-6 text-center text-sm text-chrome-neutral-300">
       {getString("subscription_posts_load_failed")}
@@ -43,16 +53,15 @@ export function SubscriptionPostsFeed({ channels, feed }: SubscriptionPostsFeedP
         </div>
       );
     }
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="animate-spin text-[var(--color-primary)]" size={28} />
-      </div>
-    );
+    return loading;
   }
+
+  // The disclosure check for a never-shown page holds its first paint.
+  if (aiPending) return loading;
 
   return (
     <div className="space-y-6">
-      <ChannelPostsFeed posts={posts.items.map((item) => item.post)} />
+      <ChannelPostsFeed posts={visiblePosts.map((item) => item.post)} />
       {posts.error ? failed : null}
       {posts.loadingMore ? (
         <div className="flex justify-center py-4">

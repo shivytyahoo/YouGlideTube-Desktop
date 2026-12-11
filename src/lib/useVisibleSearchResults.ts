@@ -32,15 +32,28 @@ export function useVisibleSearchResults(search: UseCombinedSearchReturn) {
     if (search.results.topResult?.kind === "video") add(search.results.topResult.item.id);
     return [...ids];
   }, [search.results]);
-  const aiDisclosed = useAiDisclosedIds(videoIds, !search.isLoading);
+  // The first-paint hold stays off here: SearchResults shows its "no
+  // results" state for an empty list, so withholding while the check runs
+  // would flash that instead. The background check still removes proven AI
+  // videos live. `aiPending` is exposed for the search page to gate on once
+  // it can keep its skeletons up while a check is outstanding.
+  const { disclosed: aiDisclosed, pending: aiPending } = useAiDisclosedIds(
+    videoIds,
+    !search.isLoading,
+    { gateFirstPaint: false },
+  );
 
   return useMemo(() => {
     const visible = withoutHidden(search.results, { videoIds: dismissedVideoIds, channelIds: blockedChannelIds });
     const allowed = shortsEnabled ? visible : withoutShorts(visible);
     const aiFiltered = withoutAiDisclosed(allowed, aiDisclosed);
     const { creator, results } = pairCreator(withWatchState(aiFiltered, watchState, watchedIds));
-    return { creator, results: { ...results, songs: results.songs.filter((song) => !isHiddenSong(song)) } };
-  }, [search.results, dismissedVideoIds, blockedChannelIds, shortsEnabled, watchState, watchedIds, isHiddenSong, aiDisclosed]);
+    return {
+      creator,
+      results: { ...results, songs: results.songs.filter((song) => !isHiddenSong(song)) },
+      aiPending,
+    };
+  }, [search.results, dismissedVideoIds, blockedChannelIds, shortsEnabled, watchState, watchedIds, isHiddenSong, aiDisclosed, aiPending]);
 }
 
 export type VisibleSearchResults = ReturnType<typeof useVisibleSearchResults>;

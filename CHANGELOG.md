@@ -13,6 +13,8 @@ A fixes release on top of 1.0.5.
 - HDR videos now show a small "HDR" badge in the top-left corner of the video, with "60fps" added when the stream runs at 60fps, but only on a display that can actually do HDR: it appears for a few seconds when an HDR video starts playing (and again briefly if the stream switches to HDR) and then fades away, instead of staying on screen for the whole video
 - The HDR badge can be turned off: Settings → Player → Show HDR badge, on by default, hides the badge on the watch page and on Shorts when switched off
 - AI Filter: Settings → Content → AI Filter, off by default, hides videos disclosed as made with AI from Home, search, Shorts, Explore, Subscriptions, Up Next and channel tabs; auto-dubbed videos are not AI and keep showing, with their own "Auto-dubbed" label under the title and in the description
+- AI Filter no longer lets an AI-disclosed video flash on screen before hiding it: a feed that has never been shown waits for its disclosure check before painting (at most a second, behind the loading skeletons), so a video already checked before never appears at all; a video checked for the very first time still appears only if its check is still running after that second, and disappears the moment its answer lands
+- AI Filter now covers the Subscriptions posts feed too: a community post sharing a video disclosed as made with AI is hidden the same way; text, image, poll and quiz posts carry no AI signal of their own and always stay visible
 
 ## 1.0.5 — 2026-12-01
 

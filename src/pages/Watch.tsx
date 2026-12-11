@@ -190,23 +190,31 @@ export function Watch() {
         .filter((id): id is string => Boolean(id)),
     [relatedLane.items],
   );
-  const aiDisclosedRelated = useAiDisclosedIds(relatedVideoIdsForFilter, !relatedLane.loading);
+  const { disclosed: aiDisclosedRelated, pending: aiRelatedPending } = useAiDisclosedIds(
+    relatedVideoIdsForFilter,
+    !relatedLane.loading,
+  );
   // The watch page bypassed the feed block filter, so blocked/suppressed channels resurfaced
   // in related content and autoplay. Filter them here (reactively, so a mid-watch block applies).
   const visibleRelated = useMemo(
     () =>
-      relatedLane.items.filter((item) => {
-        if (item.itemType && item.itemType !== "video") return true; // keep playlists / mixes
-        const id = item.videoId || item.id;
-        // The video playing never appears in its own Up Next, as on Android.
-        if (id === videoId) return false;
-        if (id && aiDisclosedRelated.has(id)) return false;
-        return (
-          unseen.isShown(id) &&
-          !isHidden({ id, channelId: item.channelId, channelHandle: item.channelHandle, collaborators: item.collaborators } as VideoSummary)
-        );
-      }),
-    [relatedLane.items, isHidden, unseen, videoId, aiDisclosedRelated],
+      // Up Next waits for its first disclosure check like any other list:
+      // the player above keeps playing while it is held, and autoplay only
+      // matters at the end of the video, long after the check has settled.
+      aiRelatedPending
+        ? []
+        : relatedLane.items.filter((item) => {
+            if (item.itemType && item.itemType !== "video") return true; // keep playlists / mixes
+            const id = item.videoId || item.id;
+            // The video playing never appears in its own Up Next, as on Android.
+            if (id === videoId) return false;
+            if (id && aiDisclosedRelated.has(id)) return false;
+            return (
+              unseen.isShown(id) &&
+              !isHidden({ id, channelId: item.channelId, channelHandle: item.channelHandle, collaborators: item.collaborators } as VideoSummary)
+            );
+          }),
+    [relatedLane.items, isHidden, unseen, videoId, aiDisclosedRelated, aiRelatedPending],
   );
   const autoplayVideoId = offlineRecord ? null : videoDetails?.autoplayVideoId;
   useEffect(() => {

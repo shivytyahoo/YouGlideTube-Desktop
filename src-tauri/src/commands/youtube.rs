@@ -360,7 +360,8 @@ pub struct AiDisclosureStatus {
 }
 
 /// How many ids one call checks, and how many `/next` fetches run at once:
-/// the frontend asks per feed page, after the page has rendered.
+/// the frontend asks per feed page, before a never-shown list's first paint
+/// (videos appended to a shown list are checked in the background instead).
 const AI_DISCLOSURE_CHECK_LIMIT: usize = 40;
 const AI_DISCLOSURE_CONCURRENCY: usize = 4;
 

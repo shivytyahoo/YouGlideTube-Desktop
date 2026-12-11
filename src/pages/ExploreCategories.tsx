@@ -36,7 +36,10 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
     for (const video of seeAllVideosRaw) if (video.id) ids.add(video.id);
     return [...ids];
   }, [shelvesRaw, seeAllVideosRaw]);
-  const aiDisclosed = useAiDisclosedIds(exploreVideoIds, !loading && !seeAll?.loading);
+  const { disclosed: aiDisclosed, pending: aiPending } = useAiDisclosedIds(
+    exploreVideoIds,
+    !loading && !seeAll?.loading,
+  );
   const shelves = useMemo(
     () =>
       aiDisclosed.size === 0
@@ -131,7 +134,11 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
               </IconButton>
               <h2 dir="auto" className="text-xl font-bold tracking-tight text-chrome-neutral-100">{seeAll.title}</h2>
             </div>
-            <VideoGrid videos={seeAllVideos} onPlay={onPlay} onAddToQueue={onAddToQueue} />
+            {aiPending ? (
+              <VideoGrid loading skeletonCount={12} onPlay={onPlay} onAddToQueue={onAddToQueue} />
+            ) : (
+              <VideoGrid videos={seeAllVideos} onPlay={onPlay} onAddToQueue={onAddToQueue} />
+            )}
             <div ref={sentinelRef} className="h-10" />
             {seeAll.loading && (
               <div className="flex justify-center py-6 text-chrome-neutral-500">
@@ -139,7 +146,7 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
               </div>
             )}
           </section>
-        ) : loading ? (
+        ) : loading || aiPending ? (
           <VideoGrid loading skeletonCount={12} onPlay={onPlay} onAddToQueue={onAddToQueue} />
         ) : error ? (
           <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-chrome-neutral-800 bg-surface-container-low p-8 text-center">

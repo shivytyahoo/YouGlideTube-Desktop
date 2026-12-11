@@ -276,7 +276,7 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
     });
   }, [isHidden, query, selectedChannelId, selectedGroup, unplayableIds, videos]);
 
-  const aiFilteredVideos = useAiFilteredItems(filteredVideos, !feedLoading);
+  const { items: aiFilteredVideos, pending: aiPending } = useAiFilteredItems(filteredVideos, !feedLoading);
 
   const { shortsForShelf, regularVideos } = useMemo(
     () =>
@@ -435,7 +435,7 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
                     <div className="rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-6 text-sm text-chrome-neutral-300">
                       {getString("subscriptions_feed_error")}
                     </div>
-                  ) : feedLoading ? (
+                  ) : feedLoading || aiPending ? (
                     <VideoGrid loading={true} skeletonCount={10} onPlay={onPlay} />
                   ) : shortsForShelf.length > 0 || regularVideos.length > 0 ? (
                     <>

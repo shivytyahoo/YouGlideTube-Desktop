@@ -118,7 +118,10 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
     () => (chips.feed?.status === "ready" ? chips.feed.cards.filter((card) => !chipHidden(card)) : []),
     [chips.feed, chipHidden],
   );
-  const chipVideos = useAiFilteredItems(chipVideosRaw, chips.feed?.status === "ready");
+  const { items: chipVideos, pending: chipAiPending } = useAiFilteredItems(
+    chipVideosRaw,
+    chips.feed?.status === "ready",
+  );
   const chipMixes = useMemo(
     () => (chips.feed?.status === "ready" ? visibleHomeMixes(chips.feed.mixes, isHiddenFromRewatch) : []),
     [chips.feed, isHiddenFromRewatch],
@@ -147,7 +150,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
 
   // Cards the viewer hid leave at once; the backend drops them from its next pages too.
   const visibleVideosRaw = useMemo(() => snapshot.cards.filter((card) => !isHidden(card)), [snapshot.cards, isHidden]);
-  const visibleVideos = useAiFilteredItems(visibleVideosRaw, !snapshot.loading);
+  const { items: visibleVideos, pending: aiPending } = useAiFilteredItems(visibleVideosRaw, !snapshot.loading);
   const feedIndex = useMemo(
     () => new Map(snapshot.cards.map((card, index) => [card.id, index])),
     [snapshot.cards],
@@ -235,6 +238,10 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
           ))}
         </div>
       );
+    } else if (chipAiPending) {
+      // A never-shown chip list waits for its disclosure check; the empty
+      // state below is only for a list proven to have nothing to show.
+      body = <VideoGrid loading onPlay={onPlay} />;
     } else if (chipVideos.length === 0) {
       body = (
         <HomeFeedMessage
@@ -256,7 +263,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
     }
   } else if (!homeFeedEnabled) {
     body = <HomeFeedMessage title={getString("home_feed_disabled_title")} body={getString("home_feed_disabled_body")} />;
-  } else if (visibleVideos.length === 0 && snapshot.loading) {
+  } else if (visibleVideos.length === 0 && (snapshot.loading || aiPending)) {
     body = <VideoGrid loading onPlay={onPlay} />;
   } else if (visibleVideos.length === 0 && (failed || snapshot.error)) {
     body = (
