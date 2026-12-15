@@ -29,6 +29,6 @@ pkgbase = youglidetube-desktop
 	conflicts = youglidetube-desktop-bin
 	options = !debug
 	source = youglidetube-desktop-1.0.5.tar.gz::https://github.com/shivytyahoo/YouGlideTube-Desktop/archive/refs/tags/v1.0.5.tar.gz
-	sha256sums = b3e008adf1d96166cee1e0481b02006be76cbbab3ceac11be55ff6a308da0b04
+	sha256sums = b2a73b16804106115a8679a3ab9f77ee93f9fd378144972a0af009d01e017cff
 
 pkgname = youglidetube-desktop

@@ -37,8 +37,8 @@ conflicts=("$_pkgname")
 options=('!strip' '!debug')
 source_x86_64=("$pkgname-$pkgver-x86_64.deb::$url/releases/download/v$_tag/YouGlideTube_${_tag}_linux_amd64.deb")
 source_aarch64=("$pkgname-$pkgver-aarch64.deb::$url/releases/download/v$_tag/YouGlideTube_${_tag}_linux_arm64.deb")
-sha256sums_x86_64=('c0f4fde1ea45d3ef48be3cc62038af44c2c6eebdd65895b65ccbb631648418a7')
-sha256sums_aarch64=('c129ce8885ff0a90db9ee034a965fbeec5f065f69e8f6b241dd1714ce24e3d90')
+sha256sums_x86_64=('3e2297dfce1c26e0632ac75c481e3310cebea8a8feeca6d336cff0c22ba62703')
+sha256sums_aarch64=('0826fb6cce7211258ca9e7397f15c54d523a81a0cb6c42ddd60f462e498b1042')
 
 # --- Shared youglidetube-desktop install steps: keep identical in every PKGBUILD. ---
 
