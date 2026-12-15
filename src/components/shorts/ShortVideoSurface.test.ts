@@ -132,6 +132,18 @@ describe("changing the quality of a Short", () => {
     expect(audio().currentTime).toBe(7);
   });
 
+  it("realigns the audio even inside the resync rate-limit window", async () => {
+    // Early in a session performance.now() is still inside the rate-limit
+    // window measured from zero; that must not strand the audio at 0:00.
+    vi.spyOn(performance, "now").mockReturnValue(500);
+    await startPlayingAt(7);
+    await render({ videoUrl: "http://127.0.0.1/hd" });
+    mediaReadyState = 4;
+    await act(async () => void video().dispatchEvent(new Event("loadedmetadata")));
+    await act(async () => void video().dispatchEvent(new Event("canplay")));
+    expect(audio().currentTime).toBe(7);
+  });
+
   it("keeps a pause across the change", async () => {
     await startPlayingAt(7);
     await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k" })));

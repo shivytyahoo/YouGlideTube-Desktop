@@ -442,7 +442,13 @@ export function ShortVideoSurface({
       const playBoth = () => {
         if (userPausedRef.current) return;
         if (audio && hasSeparateAudio) {
-          realignAudio(false);
+          // Audio left behind the video clock is a source swap that has
+          // not landed yet; the resync rate limit must not strand it there
+          // until the next sync tick. Audio ahead of a stalled video keeps
+          // the rate limit, so recovery cannot rewind it in a loop.
+          const leftBehind =
+            video.currentTime - audio.currentTime > AUDIO_DRIFT_TOLERANCE_SECONDS;
+          realignAudio(leftBehind);
           void audio.play().catch(() => {});
         }
         void video.play().catch(() => {});
@@ -481,7 +487,13 @@ export function ShortVideoSurface({
 
       if (audio && hasSeparateAudio) {
         syncTimer = window.setInterval(() => {
-          if (video.paused || audio.paused) return;
+          if (video.paused || userPausedRef.current) return;
+          if (audio.paused) {
+            // A rejected play() must not leave the Short silent.
+            realignAudio(true);
+            void audio.play().catch(() => {});
+            return;
+          }
           if (audio.currentTime - video.currentTime > AUDIO_DRIFT_TOLERANCE_SECONDS) return;
           realignAudio(false);
         }, 1_000);
