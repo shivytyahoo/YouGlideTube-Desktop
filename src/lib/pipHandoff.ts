@@ -184,6 +184,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
       muted: store.muted,
       volumeBoost: store.volumeBoost,
       selectedAudioTrackId: store.selectedAudioTrackId,
+      videoFit: store.videoFit,
       // The persisted volume can lag a change made moments ago; the snapshot
       // the pop-out hydrates from must carry the level actually playing.
       settings: {
@@ -232,6 +233,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
       muted: live.muted,
       volumeBoost: live.volumeBoost,
       selectedAudioTrackId: live.selectedAudioTrackId,
+      videoFit: live.videoFit,
     } satisfies PipWarmupProgressPayload).catch(() => {});
   }, WARMUP_PROGRESS_INTERVAL_MS);
 
@@ -282,6 +284,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
     volumeBoost: current.volumeBoost,
     selectedQualityId: current.selectedQualityId,
     selectedAudioTrackId: current.selectedAudioTrackId,
+    videoFit: current.videoFit,
     playbackRate: current.playbackRate,
   } satisfies PipTakeoverPayload).catch(() => {});
 

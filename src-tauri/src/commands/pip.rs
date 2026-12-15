@@ -36,6 +36,10 @@ fn default_playback_rate() -> f64 {
 fn default_volume() -> f64 {
     1.0
 }
+
+fn default_video_fit() -> String {
+    "fit".to_owned()
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PipSession {
@@ -70,6 +74,9 @@ pub struct PipSession {
     pub volume_boost: f64,
     #[serde(default)]
     pub selected_audio_track_id: Option<String>,
+    /// The chosen resize mode, so Fill/Zoom survive the pop-out handoff.
+    #[serde(default = "default_video_fit")]
+    pub video_fit: String,
     /// The app window the video came from, which gets it back. Set here from
     /// the calling window, never taken from the frontend.
     #[serde(default)]

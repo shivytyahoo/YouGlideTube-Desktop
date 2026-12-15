@@ -92,7 +92,8 @@ import { useSubtitleSettingsSync } from "../../lib/useSubtitleSettingsSync";
 import { openPopoutPlayer } from "../../lib/pipHandoff";
 import { sleepTimerTakesEnd } from "../../lib/useSleepTimerDriver";
 import { usePlaybackStartSpeed } from "../../lib/playbackStartSpeed";
-import { VIDEO_FIT_CLASS, VIDEO_FIT_SCALE } from "../../lib/videoFit";
+import { VIDEO_FIT_CLASS } from "../../lib/videoFit";
+import { useVideoFitGeometry } from "../../lib/useVideoFitGeometry";
 import { ambientShown } from "../../lib/ambient/ambientShown";
 import {
   formatPlaybackRate,
@@ -644,6 +645,13 @@ export const Player: React.FC<PlayerProps> = ({
   const { level: volumeLevelNow, maxLevel, setLevel: setVolumeLevel, gain: boostGain } = useVolumeLevel();
   useVideoEq(videoRef, audioRef, usesExternalAudio ? selectedAudioTrack?.localUrl ?? null : null, boostGain);
   useReportVideoAspect(videoRef, currentVideoId);
+  const { geometry: videoFitGeometry } = useVideoFitGeometry(
+    videoFit,
+    containerRef,
+    videoRef,
+    currentVideoId ?? "",
+    selectedQuality,
+  );
   const adaptiveEnabled = useAppSettingsStore((state) => state.values[SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED] !== "false");
   const videoAspect = usePlayerStore((state) => state.videoAspect);
 
@@ -2745,9 +2753,10 @@ export const Player: React.FC<PlayerProps> = ({
   // The root stays unclipped so the glow can leave it; what it used to clip lives in the content wrapper.
   const fillsTallerSlot =
     !isPipMode && !isFullscreen && adaptiveFrameAspect(videoFit, videoAspect, adaptiveEnabled, isTheaterSurface) !== null;
-  // The magnification lives on the video itself so it applies in every path —
-  // watch, theater, full screen and the mini player — with no per-path copy.
-  const videoFitScale = VIDEO_FIT_SCALE[videoFit];
+  // Geometry is measured from this actual frame and the decoded video, so
+  // watch, theater, fullscreen, mini player and pop-out all crop the same
+  // smart way when their shape or the quality rung changes.
+  const videoFitScale = videoFitGeometry.transformScale;
   const playerRootClasses = cx(
     "relative w-full outline-none",
     fillsTallerSlot ? "h-full" : "aspect-video",
@@ -2785,7 +2794,9 @@ export const Player: React.FC<PlayerProps> = ({
         // ratio, so in theater mode h-full ran past max-h and over the page below.
         className={cx(
           "absolute inset-0 z-10 overflow-hidden text-chrome-white",
-          !showAmbient && "bg-chrome-black",
+          // Ambient may colour Fit's bars in theater mode; Fill and Zoom
+          // cover the frame and must never leak theme colour at an edge.
+          (!showAmbient || videoFit !== "fit") && "bg-chrome-black",
           isTheaterSurface ? "flex items-center justify-center rounded-none" : "rounded-xl",
           isFullscreen && "rounded-none",
         )}
@@ -2865,10 +2876,16 @@ export const Player: React.FC<PlayerProps> = ({
             setPlaybackDesired(false);
           }
         }}
-        className={cx("relative z-10 h-full w-full", VIDEO_FIT_CLASS[videoFit], showsSpherical && "opacity-0")}
-        // The mini player used to force Fit here, so the setting never reached
-        // it; the frame's fixed 16:9 shape is what Fill and Zoom work against.
-        style={videoFitScale === 1 ? undefined : { transform: `scale(${videoFitScale})` }}
+        className={cx(
+          "relative z-10 h-full w-full bg-chrome-black object-center",
+          VIDEO_FIT_CLASS[videoFit],
+          showsSpherical && "opacity-0",
+        )}
+        style={
+          videoFitScale === 1
+            ? undefined
+            : { transform: `scale(${videoFitScale})`, transformOrigin: "center" }
+        }
       />
       {showsSpherical && (
         <SphericalView

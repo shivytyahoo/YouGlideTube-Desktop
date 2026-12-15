@@ -27,7 +27,7 @@ describe("adaptivePlayerAspect", () => {
 });
 
 describe("adaptiveFrameAspect", () => {
-  it("keeps the fixed 16:9 frame for Fill and Zoom so they have something to stretch/crop against", () => {
+  it("keeps the fixed 16:9 frame for Fill and Zoom so they have something to cover/crop against", () => {
     expect(adaptiveFrameAspect("fill", 9 / 16, true, false)).toBeNull();
     expect(adaptiveFrameAspect("zoom", 9 / 16, true, false)).toBeNull();
     expect(adaptiveFrameAspect("fill", 4 / 3, true, false)).toBeNull();

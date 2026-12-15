@@ -14,12 +14,13 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Scaling,
   Settings,
   SlidersHorizontal,
   ThumbsUp,
   Timer,
 } from "lucide-react";
-import type { PlaybackRate } from "../../store/usePlayerStore";
+import { usePlayerStore, type PlaybackRate } from "../../store/usePlayerStore";
 import { SETTINGS } from "../../lib/settings/schema";
 import { youtubeShortsUrl, youtubeWatchUrl } from "../../lib/youtubeUrl";
 import { copyText } from "../../lib/clipboard";
@@ -50,6 +51,8 @@ import { useVideoEq } from "../../lib/audio/useVideoEq";
 import { videoEqAvailable } from "../../lib/audio/mediaEqEngine";
 import { useEqActive } from "../../lib/audio/eq/useEqualizer";
 import { useEqStore } from "../../store/useEqStore";
+import { VIDEO_FIT_CLASS, VIDEO_FIT_LABELS, VIDEO_FITS } from "../../lib/videoFit";
+import { useVideoFitGeometry } from "../../lib/useVideoFitGeometry";
 
 interface ShortVideoSurfaceProps {
   videoId: string;
@@ -80,7 +83,7 @@ interface ShortVideoSurfaceProps {
   onError?: () => void;
 }
 
-type SettingsPane = "root" | "speed" | "quality" | "captions" | "audio";
+type SettingsPane = "root" | "speed" | "quality" | "resize" | "captions" | "audio";
 
 // Long enough to read a double click, short enough that a single click still feels immediate.
 const DOUBLE_CLICK_WAIT_MS = 220;
@@ -160,6 +163,7 @@ export function ShortVideoSurface({
   onRequestAdvance,
   onError,
 }: ShortVideoSurfaceProps) {
+  const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const dashRef = useRef<dashjs.MediaPlayerClass | null>(null);
@@ -198,7 +202,6 @@ export function ShortVideoSurface({
     if (video) video.volume = volume;
     if (audio) audio.volume = volume;
   }, [volume]);
-  const [fit, setFit] = useState<"cover" | "contain">("cover");
   const [userPaused, setUserPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -240,6 +243,16 @@ export function ShortVideoSurface({
   const selectedVariant = qualities.find((quality) => quality.id === selectedQualityId) ?? null;
   const selectedQualityLabel =
     selectedQualityId === "auto" ? "Auto" : selectedVariant?.qualityLabel || selectedQualityId;
+  const videoFit = usePlayerStore((state) => state.videoFit);
+  const setVideoFit = usePlayerStore((state) => state.setVideoFit);
+  const { geometry: videoFitGeometry, videoSize } = useVideoFitGeometry(
+    videoFit,
+    frameRef,
+    videoRef,
+    videoId,
+    selectedVariant,
+  );
+  const uprightVideo = videoSize.height >= videoSize.width;
 
   const useDirect = !!videoUrl;
   const hasSeparateAudio = useDirect && !!audioUrl && audioUrl !== videoUrl;
@@ -818,19 +831,21 @@ export function ShortVideoSurface({
   }, [active, seekTo]);
 
   return (
-    <div className="relative h-full w-full">
+    <div ref={frameRef} className="relative h-full w-full overflow-hidden bg-chrome-black">
       <video
         ref={videoRef}
         crossOrigin="anonymous"
         poster={poster}
-        className={`h-full w-full bg-chrome-black ${fit === "cover" ? "object-cover" : "object-contain"}`}
+        className={`h-full w-full bg-chrome-black object-center ${VIDEO_FIT_CLASS[videoFit]}`}
+        style={
+          videoFitGeometry.transformScale === 1
+            ? undefined
+            : {
+                transform: `scale(${videoFitGeometry.transformScale})`,
+                transformOrigin: "center",
+              }
+        }
         playsInline
-        onLoadedMetadata={(e) => {
-          const v = e.currentTarget;
-          if (v.videoWidth && v.videoHeight) {
-            setFit(v.videoHeight >= v.videoWidth ? "cover" : "contain");
-          }
-        }}
         onError={(e) => {
           const v = e.currentTarget;
           if (active && v.error && v.currentSrc) onError?.();
@@ -905,6 +920,8 @@ export function ShortVideoSurface({
                 ? "Playback speed"
                 : settingsPane === "quality"
                 ? "Quality"
+                : settingsPane === "resize"
+                ? getString("player_menu_resize")
                 : settingsPane === "audio"
                 ? getString("player_menu_audio")
                 : "Subtitles/CC"}
@@ -924,6 +941,12 @@ export function ShortVideoSurface({
                 label={getString('player_menu_quality')}
                 value={selectedQualityLabel}
                 onClick={() => setSettingsPane("quality")}
+              />
+              <SettingsRow
+                icon={<Scaling size={18} />}
+                label={getString("player_menu_resize")}
+                value={getString(VIDEO_FIT_LABELS[videoFit])}
+                onClick={() => setSettingsPane("resize")}
               />
               <SettingsRow
                 icon={<Captions size={18} />}
@@ -1065,6 +1088,22 @@ export function ShortVideoSurface({
             </div>
           )}
 
+          {settingsPane === "resize" && (
+            <div className="max-h-64 space-y-1 overflow-y-auto pe-1 select-scrollbar-hidden">
+              {VIDEO_FITS.map((fit) => (
+                <MenuChoice
+                  key={fit}
+                  checked={videoFit === fit}
+                  label={getString(VIDEO_FIT_LABELS[fit])}
+                  onClick={() => {
+                    setVideoFit(fit);
+                    setSettingsPane("root");
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
           {settingsPane === "captions" && (
             <div className="max-h-64 space-y-1 overflow-y-auto pe-1 select-scrollbar-hidden">
               <MenuChoice
@@ -1096,7 +1135,7 @@ export function ShortVideoSurface({
         selectedCaptionId={selectedCaptionId}
         currentTime={progress}
         shouldShowControls={settingsOpen}
-        uprightVideo={fit === "cover"}
+        uprightVideo={uprightVideo}
       />
       {likeBurst && (
         <div className="pointer-events-none absolute inset-0 z-30 grid place-items-center">

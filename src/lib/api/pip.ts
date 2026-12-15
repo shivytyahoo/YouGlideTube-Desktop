@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { StreamInfo, VideoSummary } from "../../types/video";
+import type { VideoFit } from "../../store/usePlayerStore";
 import { invokeBackend } from "./errors";
 
 /** Window label of the pop-out player; must match `commands::pip::PIP_WINDOW_LABEL`. */
@@ -42,6 +43,8 @@ export interface PipSession {
   volumeBoost: number;
   /** The audio track chosen in the main window, so an alternate language survives the swap. */
   selectedAudioTrackId: string | null;
+  /** The chosen resize mode, so Fill/Zoom survive minimising instead of resetting to Fit. */
+  videoFit: VideoFit;
   /** Settings the main window already read from SQLite. Carried so the pop-out
    * can pick a quality and buffer profile without one round trip per setting. */
   settings: Record<string, string>;
@@ -85,6 +88,7 @@ export interface PipHandbackPayload {
   selectedQualityId: string | null;
   volumeBoost: number;
   selectedAudioTrackId: string | null;
+  videoFit: VideoFit;
 }
 
 /** Pop-out → main: decoding (video and audio) has started, the swap can happen now. */
@@ -106,6 +110,7 @@ export interface PipTakeoverPayload {
   volumeBoost: number;
   selectedQualityId: string | null;
   selectedAudioTrackId: string | null;
+  videoFit: VideoFit;
   /** Playback speed at the swap, in case it changed while the pop-out warmed up. */
   playbackRate: number;
 }
@@ -128,6 +133,7 @@ export interface PipWarmupProgressPayload {
   muted: boolean;
   volumeBoost: number;
   selectedAudioTrackId: string | null;
+  videoFit: VideoFit;
 }
 
 /** Main → pop-out: playback is running here again, the pop-out can close. */

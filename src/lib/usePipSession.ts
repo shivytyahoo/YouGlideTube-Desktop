@@ -30,6 +30,7 @@ import {
   type PipVideoChangedPayload,
   type PipWarmupProgressPayload,
 } from "./api/pip";
+import { isVideoFit } from "./videoFit";
 
 export type PipSessionStatus = "loading" | "playing" | "empty";
 
@@ -129,6 +130,7 @@ export function usePipSession() {
     if (typeof session.muted === "boolean") store.setMuted(session.muted);
     if (Number.isFinite(session.volumeBoost)) store.setVolumeBoost(session.volumeBoost);
     store.setSelectedAudioTrackId(session.selectedAudioTrackId ?? null, video.id);
+    if (isVideoFit(session.videoFit)) store.setVideoFit(session.videoFit);
     store.setQueue(session.queue, index);
     store.setPipHandoff(video.id, session.positionSeconds, session.playing);
     // The pop-out *is* the mini player surface, so its whole viewport uses the
@@ -241,6 +243,7 @@ export function usePipSession() {
       if (payload.selectedAudioTrackId !== store.selectedAudioTrackId) {
         store.setSelectedAudioTrackId(payload.selectedAudioTrackId, payload.videoId);
       }
+      if (isVideoFit(payload.videoFit)) store.setVideoFit(payload.videoFit);
       // The main window owns play state until the swap: follow a pause or
       // resume there instead of drifting away from it while silent.
       if (store.isPlaying !== payload.playing) store.setIsPlaying(payload.playing);
@@ -309,6 +312,7 @@ export function usePipSession() {
       if (payload.selectedAudioTrackId !== store.selectedAudioTrackId) {
         store.setSelectedAudioTrackId(payload.selectedAudioTrackId, payload.videoId);
       }
+      if (isVideoFit(payload.videoFit)) store.setVideoFit(payload.videoFit);
       store.setIsPlaying(payload.playing);
 
       const becomeAudible = () => {
@@ -360,6 +364,7 @@ export function usePipSession() {
       playbackRate,
       selectedQualityId,
       selectedAudioTrackId,
+      videoFit,
     } = usePlayerStore.getState();
     if (!currentVideo) return Promise.resolve();
     const cachedStream = readStreamInfoEntry(currentVideo.id);
@@ -382,6 +387,7 @@ export function usePipSession() {
       selectedQualityId,
       volumeBoost,
       selectedAudioTrackId,
+      videoFit,
     } satisfies PipHandbackPayload).catch(() => {});
   }, []);
 

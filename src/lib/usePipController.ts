@@ -16,6 +16,7 @@ import {
 } from "./api/pip";
 import { dismissPopoutPlayer, openPopoutPlayer } from "./pipHandoff";
 import { watchVideoIdFromPath } from "./watchRouteSync";
+import { isVideoFit } from "./videoFit";
 import { CURRENT_WINDOW_LABEL } from "./appWindow";
 
 /** Long enough for a minimize to settle before the window state is read. */
@@ -109,6 +110,7 @@ export function usePipController() {
           store.setSelectedQualityId(payload.selectedQualityId);
         }
         store.setSelectedAudioTrackId(payload.selectedAudioTrackId ?? null, video.id);
+        if (isVideoFit(payload.videoFit)) store.setVideoFit(payload.videoFit);
         // The pop-out keeps playing until this window is actually running;
         // stay silent until then so the return has no double audio, and no
         // gap either — the pop-out closes only on the applied signal below.

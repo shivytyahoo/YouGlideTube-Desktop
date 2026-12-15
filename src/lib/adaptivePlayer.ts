@@ -17,7 +17,7 @@ export function adaptivePlayerAspect(videoAspect: number | null, enabled: boolea
 
 /**
  * The frame shape for the chosen resize mode. Fill and Zoom need the fixed 16:9
- * frame to stretch/crop against: shrinking the frame to the video's own shape
+ * frame to cover/crop against: shrinking the frame to the video's own shape
  * would make Fit, Fill and Zoom all render identically, so the resize option
  * would appear to do nothing.
  */
