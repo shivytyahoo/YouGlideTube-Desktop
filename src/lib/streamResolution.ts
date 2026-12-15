@@ -18,6 +18,14 @@ import type { StreamInfo } from "../types/video";
  * a network change has since made googlevideo refuse. */
 const STREAM_INFO_TTL_MS = 4 * 60_000;
 
+/**
+ * A handoff may carry a resolve far older than the reuse TTL: the sending
+ * window was playing those exact links a moment ago, so they are proven live.
+ * Without this, minimizing after four minutes of watching re-walked the whole
+ * client ladder in the pop-out before its first frame.
+ */
+export const HANDOFF_STREAM_MAX_AGE_MS = 2 * 60 * 60_000;
+
 /** Nothing beyond the handful of videos around the current one is reopened. */
 const MAX_CACHED_STREAMS = 12;
 
@@ -164,10 +172,13 @@ export function prefetchStreamInfo(videoId: string | null | undefined) {
 
 /** The cached resolve for [videoId], with the age needed to hand it to another
  * window without resetting its TTL. */
-export function readStreamInfoEntry(videoId: string): CacheEntry | null {
+export function readStreamInfoEntry(
+  videoId: string,
+  maxAgeMs: number = STREAM_INFO_TTL_MS,
+): CacheEntry | null {
   const entry = cache.get(videoId);
   if (!entry) return null;
-  return Date.now() - entry.resolvedAt >= STREAM_INFO_TTL_MS ? null : entry;
+  return Date.now() - entry.resolvedAt >= maxAgeMs ? null : entry;
 }
 
 /**
@@ -177,10 +188,19 @@ export function readStreamInfoEntry(videoId: string): CacheEntry | null {
  * `resolvedAt` travels with it so an inherited entry expires on schedule instead
  * of being revived.
  */
-export function primeStreamInfo(videoId: string, info: StreamInfo, resolvedAt: number) {
+export function primeStreamInfo(
+  videoId: string,
+  info: StreamInfo,
+  resolvedAt: number,
+  maxAgeMs: number = STREAM_INFO_TTL_MS,
+) {
   if (!Number.isFinite(resolvedAt)) return;
-  if (Date.now() - resolvedAt >= STREAM_INFO_TTL_MS) return;
-  writeCache(videoId, "auto", info, resolvedAt);
+  if (Date.now() - resolvedAt >= maxAgeMs) return;
+  // An inherited resolve older than the reuse TTL was still playing in the
+  // sending window, so it earns a fresh short window here instead of being
+  // purged on arrival; a refusal still falls through to a fresh resolve.
+  const effectiveResolvedAt = Math.max(resolvedAt, Date.now() - STREAM_INFO_TTL_MS + 60_000);
+  writeCache(videoId, "auto", info, effectiveResolvedAt);
 }
 
 /** Drops every cached resolve for [videoId], under every method: a fresh

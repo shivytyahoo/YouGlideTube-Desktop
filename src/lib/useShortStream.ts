@@ -12,6 +12,8 @@ interface ShortPlaybackSource {
   dashUrl: string | null;
   videoUrl: string | null;
   audioUrl: string | null;
+  variantId: string | null;
+  audioTrackId: string | null;
 }
 
 function isMp4(mime?: string | null): boolean {
@@ -177,31 +179,67 @@ function sortedAudioTracks(tracks: AudioTrack[]): AudioTrack[] {
     });
 }
 
-export function pickAudioUrl(info: StreamInfo, audioTrackId?: string | null): string | null {
+function pickAudioTrack(info: StreamInfo, audioTrackId?: string | null): AudioTrack | null {
   const tracks = sortedAudioTracks(playableAudioTracks(info));
   const chosen = audioTrackId ? tracks.find((track) => track.id === audioTrackId) : undefined;
-  return (chosen ?? tracks[0])?.localUrl ?? null;
+  return chosen ?? tracks[0] ?? null;
+}
+
+export function pickAudioUrl(info: StreamInfo, audioTrackId?: string | null): string | null {
+  return pickAudioTrack(info, audioTrackId)?.localUrl ?? null;
+}
+
+function mseSupports(mime?: string | null): boolean {
+  return (
+    !!mime &&
+    typeof MediaSource !== "undefined" &&
+    typeof MediaSource.isTypeSupported === "function" &&
+    MediaSource.isTypeSupported(mime)
+  );
 }
 
 export function selectShortPlaybackSource(
   info: StreamInfo,
   qualityIdOrLabel = "720p",
   audioTrackId?: string | null,
+  forceDirect = false,
 ): ShortPlaybackSource {
   const adaptiveVideo = pickAdaptiveVideoVariant(info, qualityIdOrLabel);
-  const audioUrl = pickAudioUrl(info, audioTrackId);
-  if (adaptiveVideo) {
+  const audioTrack = pickAudioTrack(info, audioTrackId);
+  if (adaptiveVideo && audioTrack) {
+    // Adaptive Shorts belong on the same single MSE timeline as watch
+    // playback. The separate-element pair was the default only because a
+    // video URL existed; it drifts, and every quality change reloads it.
+    if (
+      !forceDirect &&
+      info.dashManifestUrl &&
+      mseSupports(adaptiveVideo.mimeType) &&
+      mseSupports(audioTrack.mimeType)
+    ) {
+      return {
+        dashUrl: info.dashManifestUrl,
+        videoUrl: null,
+        audioUrl: null,
+        variantId: adaptiveVideo.id,
+        audioTrackId: audioTrack.id,
+      };
+    }
     return {
       dashUrl: info.dashManifestUrl ?? null,
       videoUrl: adaptiveVideo.localUrl,
-      audioUrl,
+      audioUrl: audioTrack.localUrl,
+      variantId: adaptiveVideo.id,
+      audioTrackId: audioTrack.id,
     };
   }
 
+  const directVariant = pickDirectVariant(info, qualityIdOrLabel);
   return {
     dashUrl: info.dashManifestUrl ?? null,
-    videoUrl: pickDirectVariant(info, qualityIdOrLabel)?.localUrl ?? pickDirectUrl(info),
+    videoUrl: directVariant?.localUrl ?? pickDirectUrl(info),
     audioUrl: null,
+    variantId: directVariant?.id ?? null,
+    audioTrackId: null,
   };
 }
 
@@ -248,6 +286,8 @@ export function useShortStream(videoId: string, shouldLoad: boolean, retryToken 
   const streamInfoRef = useRef<StreamInfo | null>(null);
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
   const [selectedAudioTrackId, setSelectedAudioTrackId] = useState<string | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const dashFailedRef = useRef(false);
   const qualityRef = useRef<string>("720p");
   const selectedAudioRef = useRef<string | null>(null);
 
@@ -257,10 +297,11 @@ export function useShortStream(videoId: string, shouldLoad: boolean, retryToken 
     setVariants(visibleShortQualities(info.variants || []));
     setCaptions(info.captions || []);
     setAudioTracks(shortAudioChoices(info));
-    const source = selectShortPlaybackSource(info, qualityIdOrLabel, audioTrackId);
+    const source = selectShortPlaybackSource(info, qualityIdOrLabel, audioTrackId, dashFailedRef.current);
     setDashUrl(source.dashUrl);
     setVideoUrl(source.videoUrl);
     setAudioUrl(source.audioUrl);
+    setSelectedVariantId(source.variantId);
     setUnavailable(!source.dashUrl && !source.videoUrl);
     if (qualityIdOrLabel === "Auto") {
       setSelectedQualityId("auto");
@@ -294,6 +335,7 @@ export function useShortStream(videoId: string, shouldLoad: boolean, retryToken 
       setCaptions([]);
       setAudioTracks([]);
       streamInfoRef.current = null;
+      dashFailedRef.current = false;
       invalidateStreamInfo(videoId);
     }
     if (!shouldLoad) return;
@@ -322,6 +364,21 @@ export function useShortStream(videoId: string, shouldLoad: boolean, retryToken 
     };
   }, [applyStreamInfo, preferredShortsQuality, retryToken, shouldLoad, videoId]);
 
+  /** DASH failed for this Short: fall back to the direct pair from the same links. */
+  const fallbackFromDash = useCallback((): boolean => {
+    const info = streamInfoRef.current;
+    if (!info || dashFailedRef.current) return false;
+    const source = selectShortPlaybackSource(info, qualityRef.current, selectedAudioRef.current, true);
+    if (!source.videoUrl) return false;
+    dashFailedRef.current = true;
+    setDashUrl(source.dashUrl);
+    setVideoUrl(source.videoUrl);
+    setAudioUrl(source.audioUrl);
+    setSelectedVariantId(source.variantId);
+    setUnavailable(false);
+    return true;
+  }, []);
+
   return {
     dashUrl,
     videoUrl,
@@ -332,6 +389,8 @@ export function useShortStream(videoId: string, shouldLoad: boolean, retryToken 
     variants,
     captions,
     selectedQualityId,
+    selectedVariantId,
+    fallbackFromDash,
     loading,
     unavailable,
     selectQuality,

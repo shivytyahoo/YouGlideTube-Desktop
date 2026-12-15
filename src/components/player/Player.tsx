@@ -87,6 +87,7 @@ import {
   AUDIO_RESYNC_MIN_INTERVAL_MS,
   decideExternalAudioStall,
   decideExternalAudioSync,
+  externalAudioRateForDrift,
 } from "../../lib/externalAudioSync";
 import { useSubtitleSettingsSync } from "../../lib/useSubtitleSettingsSync";
 import { openPopoutPlayer } from "../../lib/pipHandoff";
@@ -105,6 +106,7 @@ import {
 } from "../../lib/settings/playerRuntime";
 import { hlsAudioChoice } from "../../lib/hlsAudioTrack";
 import { chooseDashAudioTrack } from "../../lib/dashAudioTrack";
+import { cappedDashBackBufferSeconds, cappedDashBufferSeconds } from "../../lib/dashBufferBudget";
 import { applyMediaMuteState } from "../../lib/mediaMute";
 import { setSettingValue, useAppSettingsStore } from "../../store/useAppSettingsStore";
 import {
@@ -257,9 +259,17 @@ const FULLSCREEN_SETTLE_MS = 120;
 /** Video kept behind the playhead. Keeping as much behind as ahead held up to
  * two extra minutes of 1080p in memory. */
 const BACK_BUFFER_SECONDS = 30;
-const PLAYER_LOG_MAX_CHARS = 500;
 
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+type DashBufferConfig = { minSeconds: number; maxSeconds: number };
+
+/** Buffer targets for one rung, capped by memory rather than by quality. */
+const dashBufferSettings = (config: DashBufferConfig, bitrateBitsPerSecond: number | null | undefined) => ({
+  bufferToKeep: cappedDashBackBufferSeconds(BACK_BUFFER_SECONDS, bitrateBitsPerSecond),
+  bufferTimeDefault: cappedDashBufferSeconds(config.minSeconds, bitrateBitsPerSecond),
+  bufferTimeAtTopQuality: cappedDashBufferSeconds(config.maxSeconds, bitrateBitsPerSecond),
+  bufferTimeAtTopQualityLongForm: cappedDashBufferSeconds(config.maxSeconds, bitrateBitsPerSecond),
+});
+const PLAYER_LOG_MAX_CHARS = 500;
 
 function extractCodecMimeType(mimeType?: string | null) {
   if (!mimeType) return null;
@@ -603,7 +613,10 @@ export const Player: React.FC<PlayerProps> = ({
     if (!isDashPlayback) return qualities;
     const decodable = qualities.filter((quality) => isVariantSupported(quality.mimeType));
     const healthy = decodable.filter((quality) => !isCodecRuledOut(decodeFailures, quality.mimeType, currentVideoId));
-    return healthy.some((quality) => quality.isVideoOnly) ? healthy : decodable;
+    // A muxed row is not a DASH representation. Offering it here promised a
+    // quality the manifest does not contain and silently substituted another.
+    const adaptive = healthy.filter((quality) => quality.isVideoOnly);
+    return adaptive.length > 0 ? adaptive : healthy.some((quality) => quality.isVideoOnly) ? healthy : decodable;
   }, [currentVideoId, decodeFailures, isDashPlayback, qualities]);
   const supportedQualitiesRef = useRef(supportedQualities);
   supportedQualitiesRef.current = supportedQualities;
@@ -848,6 +861,10 @@ export const Player: React.FC<PlayerProps> = ({
               audio: false,
             },
           },
+          buffer: dashBufferSettings(
+            bufferConfig,
+            targetRepresentation.bandwidth ?? selectedQuality.bitrate,
+          ),
         },
       });
       player.setRepresentationForTypeById("video", targetRepresentation.id, false);
@@ -874,7 +891,7 @@ export const Player: React.FC<PlayerProps> = ({
       targetMimeType: targetRepresentation.mimeType,
       switchTime: video.currentTime,
     });
-  }, [logPlayerEvent, selectedQuality, selectedQualityId]);
+  }, [bufferConfig, logPlayerEvent, selectedQuality, selectedQualityId]);
   const applyDashQualitySelectionRef = useRef(applyDashQualitySelection);
 
   // Re-resolving would fetch the same codec and fail again, then wait out a source switch.
@@ -1702,8 +1719,8 @@ export const Player: React.FC<PlayerProps> = ({
 
     switch (action) {
       case "steady":
-        if (!IS_LINUX_RUNTIME && Math.abs(drift) > 0.08 && !video.paused && !video.ended) {
-          applyAudioRate(clamp(playbackRate - drift * 0.12, playbackRate - 0.05, playbackRate + 0.05));
+        if (!IS_LINUX_RUNTIME && !video.paused && !video.ended) {
+          applyAudioRate(externalAudioRateForDrift(playbackRate, drift));
         } else {
           applyAudioRate(playbackRate);
         }
@@ -1740,7 +1757,7 @@ export const Player: React.FC<PlayerProps> = ({
 
   useEffect(() => {
     if (!usesExternalAudio || isSourceSwitching) return;
-    const interval = window.setInterval(() => syncExternalAudio(false), 250);
+    const interval = window.setInterval(() => syncExternalAudio(false), 100);
     return () => window.clearInterval(interval);
   }, [isSourceSwitching, syncExternalAudio, usesExternalAudio]);
 
@@ -1789,11 +1806,8 @@ export const Player: React.FC<PlayerProps> = ({
         },
         buffer: {
           fastSwitchEnabled: fastQualitySwitchEnabled(),
-          bufferToKeep: BACK_BUFFER_SECONDS,
+          ...dashBufferSettings(bufferConfig, dashStartChoiceRef.current?.bitrate),
           bufferPruningInterval: 120,
-          bufferTimeDefault: bufferConfig.minSeconds,
-          bufferTimeAtTopQuality: bufferConfig.maxSeconds,
-          bufferTimeAtTopQualityLongForm: bufferConfig.maxSeconds,
           longFormContentDurationThreshold: 600,
         },
       },
@@ -1850,6 +1864,11 @@ export const Player: React.FC<PlayerProps> = ({
       });
 
       const currentRep = player.getCurrentRepresentationForType("video");
+      if (currentRep?.bandwidth) {
+        player.updateSettings({
+          streaming: { buffer: dashBufferSettings(bufferConfig, currentRep.bandwidth) },
+        });
+      }
       if (currentRep && currentRep.height) {
         setActiveQualityLabel(representationLabel(currentRep, supportedQualitiesRef.current));
       }

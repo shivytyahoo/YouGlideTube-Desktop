@@ -121,6 +121,8 @@ export function ShortPlayer({
     variants,
     captions,
     selectedQualityId,
+    selectedVariantId,
+    fallbackFromDash,
     loading,
     unavailable,
     selectQuality,
@@ -197,6 +199,7 @@ export function ShortPlayer({
               qualities={variants}
               captions={captions}
               selectedQualityId={selectedQualityId}
+              selectedVariantId={selectedVariantId}
               onSelectQuality={selectQuality}
               poster={thumbnail}
               active={active}
@@ -208,6 +211,7 @@ export function ShortPlayer({
               onRequestChrome={() => setChromeVisible((value) => !value)}
               onPlayingChange={setIsPlaying}
               onRequestAdvance={onRequestAdvance}
+              onDashError={fallbackFromDash}
               onError={() => {
                 console.error(`[shorts] video error ${short.id}`, dashUrl, videoUrl);
                 onUnavailable();

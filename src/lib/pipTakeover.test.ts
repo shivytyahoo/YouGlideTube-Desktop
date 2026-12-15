@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import {
+  bufferedAheadSeconds,
   decideTakeoverSeek,
+  decideWarmupSeek,
   extrapolatedPosition,
+  popoutReadyForTakeover,
   positionIsBuffered,
-  warmupSeekNeeded,
 } from "./pipTakeover";
 
 describe("positionIsBuffered", () => {
@@ -19,18 +21,6 @@ describe("positionIsBuffered", () => {
   it("tolerates a target just past the buffered end", () => {
     expect(positionIsBuffered([{ start: 10, end: 40 }], 40.5)).toBe(true);
     expect(positionIsBuffered([{ start: 10, end: 40 }], 45)).toBe(false);
-  });
-});
-
-describe("warmupSeekNeeded", () => {
-  it("stays quiet inside tolerance", () => {
-    expect(warmupSeekNeeded(100, 100.4)).toBe(false);
-  });
-
-  it("asks for a seek once drift passes tolerance", () => {
-    // A second of drift is already an audible repeat at the swap.
-    expect(warmupSeekNeeded(100, 101)).toBe(true);
-    expect(warmupSeekNeeded(100, 103)).toBe(true);
   });
 });
 
@@ -123,5 +113,95 @@ describe("extrapolatedPosition", () => {
         playing: true,
       }),
     ).toBe(100.5);
+  });
+});
+
+describe("popoutReadyForTakeover", () => {
+  const ready = {
+    playing: true,
+    seeking: false,
+    readyState: 4,
+    currentTimeSeconds: 100,
+    durationSeconds: 600,
+    buffered: [{ start: 90, end: 112 }],
+    targetSeconds: 100.4,
+  };
+
+  it("requires buffered media, not merely a first frame", () => {
+    expect(popoutReadyForTakeover(ready)).toBe(true);
+    expect(popoutReadyForTakeover({ ...ready, buffered: [{ start: 90, end: 101 }] })).toBe(false);
+    expect(popoutReadyForTakeover({ ...ready, readyState: 2 })).toBe(false);
+    expect(popoutReadyForTakeover({ ...ready, seeking: true })).toBe(false);
+  });
+
+  it("requires the silent pop-out to shadow the live position", () => {
+    expect(popoutReadyForTakeover({ ...ready, targetSeconds: 103 })).toBe(true);
+    expect(
+      popoutReadyForTakeover({
+        ...ready,
+        buffered: [{ start: 90, end: 106 }],
+        targetSeconds: 110,
+      }),
+    ).toBe(false);
+  });
+
+  it("requires separate audio to be running and buffered too", () => {
+    const audio = {
+      paused: false,
+      seeking: false,
+      readyState: 4,
+      currentTimeSeconds: 100.1,
+      buffered: [{ start: 90, end: 110 }],
+    };
+    expect(popoutReadyForTakeover({ ...ready, audio })).toBe(true);
+    expect(popoutReadyForTakeover({ ...ready, audio: { ...audio, paused: true } })).toBe(false);
+    expect(
+      popoutReadyForTakeover({
+        ...ready,
+        audio: { ...audio, buffered: [{ start: 90, end: 101 }] },
+      }),
+    ).toBe(false);
+  });
+
+  it("does not demand five seconds past the end of the video", () => {
+    expect(
+      popoutReadyForTakeover({
+        ...ready,
+        currentTimeSeconds: 598,
+        buffered: [{ start: 590, end: 600 }],
+        targetSeconds: 598.2,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("decideWarmupSeek", () => {
+  it("seeks inside the buffer but does not repeatedly flush it for small drift", () => {
+    expect(
+      decideWarmupSeek({
+        currentTimeSeconds: 100,
+        targetSeconds: 102,
+        buffered: [{ start: 90, end: 110 }],
+      }),
+    ).toBe("buffered");
+    expect(
+      decideWarmupSeek({
+        currentTimeSeconds: 100,
+        targetSeconds: 102,
+        buffered: [{ start: 90, end: 101 }],
+      }),
+    ).toBe("wait");
+    expect(
+      decideWarmupSeek({
+        currentTimeSeconds: 100,
+        targetSeconds: 108,
+        buffered: [{ start: 90, end: 101 }],
+      }),
+    ).toBe("exact");
+  });
+
+  it("measures contiguous buffered-ahead time", () => {
+    expect(bufferedAheadSeconds([{ start: 90, end: 112 }], 100)).toBe(12);
+    expect(bufferedAheadSeconds([{ start: 90, end: 99 }], 100)).toBe(0);
   });
 });

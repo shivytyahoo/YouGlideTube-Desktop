@@ -6,9 +6,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { SETTINGS } from "./settings/schema";
-import { primeStreamInfo } from "./streamResolution";
+import { HANDOFF_STREAM_MAX_AGE_MS, primeStreamInfo } from "./streamResolution";
+import { PLAYER_VIDEO } from "./playerSeek";
+import { bufferedAheadSeconds, bufferedRangesFromMedia } from "./pipTakeover";
 import {
   PIP_EVENTS,
+  prewarmPipWindow,
   type PipHandbackAppliedPayload,
   type PipHandbackPayload,
   type PipProgressPayload,
@@ -20,10 +23,10 @@ import { isVideoFit } from "./videoFit";
 import { CURRENT_WINDOW_LABEL } from "./appWindow";
 
 /** Long enough for a minimize to settle before the window state is read. */
-const MINIMIZE_DEBOUNCE_MS = 150;
+const MINIMIZE_DEBOUNCE_MS = 75;
 
 /** Longest the pop-out is kept playing while this window's player restarts. */
-const HANDBACK_START_TIMEOUT_MS = 3000;
+const HANDBACK_START_TIMEOUT_MS = 6000;
 
 /**
  * The main window's half of the pop-out player handoff: it mirrors what the
@@ -47,6 +50,14 @@ export function usePipController() {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const lostPopoutRef = useRef(false);
+  const prewarmedForVideoRef = useRef<string | null>(null);
+  const handbackInProgressRef = useRef(false);
+  const latestProgressRef = useRef<{
+    videoId: string;
+    positionSeconds: number;
+    sampledAtMs: number;
+    playing: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const subscriptions = [
@@ -58,6 +69,14 @@ export function usePipController() {
         store.dismissVideoPlayer();
       }),
       listen<PipProgressPayload>(PIP_EVENTS.progress, ({ payload }) => {
+        // Kept even after the mode leaves "window": during a handback the
+        // pop-out is still the live clock until this window confirms.
+        latestProgressRef.current = {
+          videoId: payload.videoId,
+          positionSeconds: payload.positionSeconds,
+          sampledAtMs: payload.sampledAtMs ?? Date.now(),
+          playing: payload.playing,
+        };
         const store = usePlayerStore.getState();
         if (store.videoPlayerMode !== "window") return;
         if (store.currentVideo?.id !== payload.videoId) return;
@@ -100,6 +119,12 @@ export function usePipController() {
           return;
         }
 
+        latestProgressRef.current = {
+          videoId: video.id,
+          positionSeconds: payload.positionSeconds,
+          sampledAtMs: payload.sampledAtMs ?? Date.now(),
+          playing: payload.playing,
+        };
         store.setPipHandoff(video.id, payload.positionSeconds, payload.playing);
         store.setCurrentTime(payload.positionSeconds);
         if (Number.isFinite(payload.volume)) store.setVolume(payload.volume);
@@ -119,34 +144,83 @@ export function usePipController() {
         // before the player remounts, so its resolve is a cache hit instead of
         // another walk of the client ladder while the screen sits black.
         if (payload.stream) {
-          primeStreamInfo(video.id, payload.stream.info, payload.stream.resolvedAt);
+          primeStreamInfo(video.id, payload.stream.info, payload.stream.resolvedAt, HANDOFF_STREAM_MAX_AGE_MS);
         }
+        // Expanding leaves "window" mode, which normally dismisses the
+        // pop-out. During a handback that would kill it before this window
+        // has buffered, defeating the wait below, so suppress that dismiss.
+        handbackInProgressRef.current = true;
         store.expandVideoPlayer();
         if (payload.expand) navigateRef.current(`/watch/${video.id}`);
 
         const confirmHandback = () => {
+          handbackInProgressRef.current = false;
           usePlayerStore.getState().setHandoffSilent(false);
           void emit(PIP_EVENTS.handbackApplied, {
             handoffId: payload.handoffId,
             videoId: video.id,
           } satisfies PipHandbackAppliedPayload).catch(() => {});
         };
-        if (!payload.playing || usePlayerStore.getState().playbackStartedVideoId === video.id) {
+        if (!payload.playing) {
           confirmHandback();
           return;
         }
+        // Playback-started alone can mean one segment is present. The pop-out
+        // keeps playing until this window holds real buffer, so the return
+        // does not swap into a stall.
         let settled = false;
+        let correctionSeekDone = false;
         const settle = () => {
           if (settled) return;
           settled = true;
           window.clearTimeout(timer);
+          window.clearInterval(poll);
           unsubscribe();
           confirmHandback();
         };
+        const checkBuffered = () => {
+          if (usePlayerStore.getState().playbackStartedVideoId !== video.id) return;
+          const element = document.querySelector<HTMLVideoElement>(PLAYER_VIDEO);
+          if (!element || element.paused || element.seeking || element.readyState < 3) return;
+          const remaining =
+            Number.isFinite(element.duration) && element.duration > 0
+              ? Math.max(0, element.duration - element.currentTime)
+              : 3;
+          if (
+            bufferedAheadSeconds(bufferedRangesFromMedia(element), element.currentTime) <
+            Math.min(3, remaining)
+          ) {
+            return;
+          }
+          const audio = document.querySelector<HTMLAudioElement>("audio");
+          if (audio && (audio.paused || audio.seeking || audio.readyState < 3)) return;
+          // The pop-out kept playing while this window buffered, so it is
+          // ahead of the position playback restarted from. One silent seek
+          // to its live position — only into already-buffered media — stops
+          // the return replaying those seconds.
+          const live = latestProgressRef.current;
+          if (!correctionSeekDone && live?.videoId === video.id && live.playing) {
+            const rate = usePlayerStore.getState().playbackRate || 1;
+            const livePosition =
+              live.positionSeconds + ((Date.now() - live.sampledAtMs) / 1000) * rate;
+            const drift = livePosition - element.currentTime;
+            if (drift > 0.75) {
+              correctionSeekDone = true;
+              if (bufferedAheadSeconds(bufferedRangesFromMedia(element), livePosition) >= 1) {
+                element.currentTime = livePosition;
+                if (audio && Math.abs(audio.currentTime - livePosition) > 0.35) {
+                  audio.currentTime = livePosition;
+                }
+                return;
+              }
+            }
+          }
+          settle();
+        };
         const timer = window.setTimeout(settle, HANDBACK_START_TIMEOUT_MS);
-        const unsubscribe = usePlayerStore.subscribe((state) => {
-          if (state.playbackStartedVideoId === video.id) settle();
-        });
+        const poll = window.setInterval(checkBuffered, 100);
+        const unsubscribe = usePlayerStore.subscribe(() => checkBuffered());
+        checkBuffered();
       }),
     ];
 
@@ -167,11 +241,45 @@ export function usePipController() {
       if (mode === previousMode) return;
       const left = previousMode === "window";
       previousMode = mode;
-      // A pop-out another window took over is not ours to close.
-      if (left && !lostPopoutRef.current) void dismissPopoutPlayer();
+      // A pop-out another window took over is not ours to close, and one
+      // handing playback back closes itself once this window confirms.
+      if (left && !lostPopoutRef.current && !handbackInProgressRef.current) {
+        void dismissPopoutPlayer();
+      }
       lostPopoutRef.current = false;
     });
   }, []);
+
+  // Build the hidden pop-out shell while the video is playing here, well
+  // before any minimize. The transition then only hands over a session to a
+  // warm webview instead of creating one under the user's click.
+  useEffect(() => {
+    if (!popoutOnMinimize) return undefined;
+    let timer: number | null = null;
+    const maybePrewarm = () => {
+      const store = usePlayerStore.getState();
+      const videoId = store.currentVideo?.id;
+      if (!videoId || !store.isPlaying || store.videoPlayerMode === "window") return;
+      if (store.playbackStartedVideoId !== videoId) return;
+      if (prewarmedForVideoRef.current === videoId) return;
+      prewarmedForVideoRef.current = videoId;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        const alwaysOnTop =
+          useAppSettingsStore.getState().values[SETTINGS.PIP_ALWAYS_ON_TOP] !== "false";
+        void prewarmPipWindow(alwaysOnTop).catch(() => {
+          prewarmedForVideoRef.current = null;
+        });
+      }, 2000);
+    };
+    maybePrewarm();
+    const unsubscribe = usePlayerStore.subscribe(maybePrewarm);
+    return () => {
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [popoutOnMinimize]);
 
   useEffect(() => {
     if (!popoutOnMinimize) return undefined;

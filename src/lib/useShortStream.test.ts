@@ -59,6 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("codecRank", () => {
@@ -133,28 +134,49 @@ describe("pickAudioUrl", () => {
 });
 
 describe("selectShortPlaybackSource", () => {
-  it("returns the adaptive video + separate audio pair when available", () => {
+  it("plays adaptive Shorts through DASH so audio and video share one timeline", () => {
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
     const info = makeInfo({
       dashManifestUrl: "dash",
-      variants: [makeVariant({ localUrl: "video-only", isVideoOnly: true })],
-      audioTracks: [makeAudio({ localUrl: "audio" })],
+      variants: [makeVariant({ id: "136", localUrl: "video-only", isVideoOnly: true })],
+      audioTracks: [makeAudio({ id: "140", localUrl: "audio" })],
     });
     expect(selectShortPlaybackSource(info)).toEqual({
       dashUrl: "dash",
+      videoUrl: null,
+      audioUrl: null,
+      variantId: "136",
+      audioTrackId: "140",
+    });
+  });
+
+  it("keeps the direct pair as the fallback when DASH cannot play or has failed", () => {
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+    const info = makeInfo({
+      dashManifestUrl: "dash",
+      variants: [makeVariant({ id: "136", localUrl: "video-only", isVideoOnly: true })],
+      audioTracks: [makeAudio({ id: "140", localUrl: "audio" })],
+    });
+    expect(selectShortPlaybackSource(info, "720p", null, true)).toEqual({
+      dashUrl: "dash",
       videoUrl: "video-only",
       audioUrl: "audio",
+      variantId: "136",
+      audioTrackId: "140",
     });
   });
 
   it("falls back to a muxed direct url when no adaptive video exists", () => {
     const info = makeInfo({
       dashManifestUrl: "dash",
-      variants: [makeVariant({ isVideoOnly: false, hasAudio: true, localUrl: "muxed" })],
+      variants: [makeVariant({ id: "22", isVideoOnly: false, hasAudio: true, localUrl: "muxed" })],
     });
     expect(selectShortPlaybackSource(info)).toEqual({
       dashUrl: "dash",
       videoUrl: "muxed",
       audioUrl: null,
+      variantId: "22",
+      audioTrackId: null,
     });
   });
 });

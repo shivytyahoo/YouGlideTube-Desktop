@@ -142,44 +142,13 @@ fn pip_origin<R: Runtime>(app: &AppHandle<R>) -> Option<(f64, f64)> {
     ))
 }
 
-/// Hands playback to a real top-level OS window: independently movable and
-/// resizable, optionally always-on-top, and free to live on another monitor or
-/// virtual desktop. Re-invoking this while the pop-out is open replaces its
-/// session in place rather than spawning a second window.
-///
-/// Deliberately `async`: a sync command runs on the main thread, and building a
-/// webview there deadlocks on Windows — WebView2 finishes creation through the
-/// message loop this call would be blocking. Async moves it to a worker thread
-/// that dispatches the build to a main thread still free to pump messages.
-#[tauri::command]
-pub async fn open_pip_window<R: Runtime>(
-    app: AppHandle<R>,
-    window: tauri::WebviewWindow<R>,
-    state: State<'_, PipState>,
-    mut session: PipSession,
-) -> Result<(), ErrorResponse> {
-    session.source_window = Some(window.label().to_owned());
-    let always_on_top = session.always_on_top;
-    let video_count = session.queue.len();
-    state.store(Some(session))?;
-
-    if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
-        let _ = window.set_always_on_top(always_on_top);
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        app.emit_to(PIP_WINDOW_LABEL, SESSION_CHANGED_EVENT, ())
-            .map_err(|error| {
-                ErrorResponse::from(AppError::Internal(format!(
-                    "Failed to notify the pop-out player of a new session: {error}"
-                )))
-            })?;
-        tracing::info!(video_count, "pip_window_session_replaced");
-        return Ok(());
-    }
-
+fn build_pip_window<R: Runtime>(
+    app: &AppHandle<R>,
+    always_on_top: bool,
+    visible: bool,
+) -> Result<tauri::WebviewWindow<R>, ErrorResponse> {
     let mut builder =
-        WebviewWindowBuilder::new(&app, PIP_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+        WebviewWindowBuilder::new(app, PIP_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
             .title("YouGlideTube - Mini player")
             .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
             .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
@@ -187,6 +156,8 @@ pub async fn open_pip_window<R: Runtime>(
             .maximizable(false)
             .decorations(false)
             .always_on_top(always_on_top)
+            .visible(visible)
+            .focused(visible)
             .general_autofill_enabled(false)
             // Painted before the webview has anything to show, so the pop-out
             // never flashes white over whatever the user is working in.
@@ -197,7 +168,7 @@ pub async fn open_pip_window<R: Runtime>(
         builder = builder.decorations(true);
     }
 
-    if let Some((x, y)) = pip_origin(&app) {
+    if let Some((x, y)) = pip_origin(app) {
         builder = builder.position(x, y);
     }
 
@@ -229,7 +200,86 @@ pub async fn open_pip_window<R: Runtime>(
         }
     });
 
+    Ok(window)
+}
+
+/// Hands playback to a real top-level OS window: independently movable and
+/// resizable, optionally always-on-top, and free to live on another monitor or
+/// virtual desktop. Re-invoking this while the pop-out is open replaces its
+/// session in place rather than spawning a second window.
+///
+/// Deliberately `async`: a sync command runs on the main thread, and building a
+/// webview there deadlocks on Windows — WebView2 finishes creation through the
+/// message loop this call would be blocking. Async moves it to a worker thread
+/// that dispatches the build to a main thread still free to pump messages.
+#[tauri::command]
+pub async fn open_pip_window<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
+    state: State<'_, PipState>,
+    mut session: PipSession,
+) -> Result<(), ErrorResponse> {
+    session.source_window = Some(window.label().to_owned());
+    let always_on_top = session.always_on_top;
+    let video_count = session.queue.len();
+    state.store(Some(session))?;
+
+    if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
+        let _ = window.set_always_on_top(always_on_top);
+        let _ = window.unminimize();
+        let _ = window.show();
+        // No focus steal: on minimize the user has already switched to other
+        // work, and always-on-top is what keeps the pop-out visible.
+        app.emit_to(PIP_WINDOW_LABEL, SESSION_CHANGED_EVENT, ())
+            .map_err(|error| {
+                ErrorResponse::from(AppError::Internal(format!(
+                    "Failed to notify the pop-out player of a new session: {error}"
+                )))
+            })?;
+        tracing::info!(video_count, "pip_window_session_replaced");
+        return Ok(());
+    }
+
+    build_pip_window(&app, always_on_top, true)?;
     tracing::info!(video_count, always_on_top, "pip_window_opened");
+    Ok(())
+}
+
+/// Builds the pop-out shell hidden while a video is already playing, so a
+/// later minimize only has to hand it a session. Creating a webview, loading
+/// the bundle and hydrating React after the minimize was the cold start the
+/// user saw as PiP stutter; none of that belongs in the transition.
+#[tauri::command]
+pub async fn prewarm_pip_window<R: Runtime>(
+    app: AppHandle<R>,
+    always_on_top: bool,
+) -> Result<(), ErrorResponse> {
+    if app.get_webview_window(PIP_WINDOW_LABEL).is_some() {
+        return Ok(());
+    }
+    build_pip_window(&app, always_on_top, false)?;
+    tracing::info!("pip_window_prewarmed");
+    Ok(())
+}
+
+/// Parks the pop-out instead of destroying it: clears its session (which
+/// stops its player) and hides the shell for the next handoff. Destroying it
+/// on every return made every later minimize pay the cold-webview cost again.
+#[tauri::command]
+pub fn park_pip_window<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PipState>,
+) -> Result<(), ErrorResponse> {
+    state.store(None)?;
+    if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
+        let _ = app.emit_to(PIP_WINDOW_LABEL, SESSION_CHANGED_EVENT, ());
+        window.hide().map_err(|error| {
+            ErrorResponse::from(AppError::Internal(format!(
+                "Failed to park the pop-out player window: {error}"
+            )))
+        })?;
+    }
+    tracing::info!("pip_window_parked");
     Ok(())
 }
 
@@ -239,20 +289,6 @@ pub async fn open_pip_window<R: Runtime>(
 #[tauri::command]
 pub fn pip_session(state: State<'_, PipState>) -> Result<Option<PipSession>, ErrorResponse> {
     state.read()
-}
-
-/// Closes the pop-out. The window's own close handler still runs, so the
-/// playback position is handed back to the main window first.
-#[tauri::command]
-pub fn close_pip_window<R: Runtime>(app: AppHandle<R>) -> Result<(), ErrorResponse> {
-    if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
-        window.close().map_err(|error| {
-            ErrorResponse::from(AppError::Internal(format!(
-                "Failed to close the pop-out player window: {error}"
-            )))
-        })?;
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -275,9 +311,15 @@ pub fn set_pip_always_on_top<R: Runtime>(
 /// keep watching, and stealing the keyboard from whatever the user switched to
 /// would be worse than not being frontmost. Always-on-top keeps it visible.
 #[tauri::command]
-pub fn pip_window_ready<R: Runtime>(app: AppHandle<R>) -> Result<(), ErrorResponse> {
-    if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
-        let _ = window.show();
+pub fn pip_window_ready<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PipState>,
+) -> Result<(), ErrorResponse> {
+    // A prewarmed shell also reports ready; with no session it must stay hidden.
+    if state.read()?.is_some() {
+        if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
+            let _ = window.show();
+        }
     }
     Ok(())
 }

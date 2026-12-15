@@ -3,6 +3,7 @@ import {
   AUDIO_RESYNC_MIN_INTERVAL_MS,
   decideExternalAudioStall,
   decideExternalAudioSync,
+  externalAudioRateForDrift,
   type ExternalAudioSyncInput,
 } from "./externalAudioSync";
 
@@ -21,15 +22,18 @@ const decide = (overrides: Partial<ExternalAudioSyncInput> = {}) =>
 describe("decideExternalAudioSync", () => {
   it("leaves a clock inside tolerance alone", () => {
     expect(decide()).toBe("steady");
-    expect(decide({ drift: 0.4 })).toBe("steady");
-    expect(decide({ drift: -0.4 })).toBe("steady");
+    expect(decide({ drift: 0.2 })).toBe("steady");
+    expect(decide({ drift: -0.2 })).toBe("steady");
+    // Half a second used to count as "in tolerance" and was heard as late audio.
+    expect(decide({ drift: 0.4 })).toBe("realign");
+    expect(decide({ drift: -0.4 })).toBe("realign");
   });
 
   it("resumes a paused audio element instead of leaving the video silent", () => {
     // A rejected play() in a fresh pop-out window pauses the element inside
     // tolerance; calling that "steady" silenced the whole video.
     expect(decide({ audioPaused: true })).toBe("resume");
-    expect(decide({ audioPaused: true, drift: 0.4 })).toBe("resume");
+    expect(decide({ audioPaused: true, drift: 0.2 })).toBe("resume");
     expect(decide({ audioPaused: true, drift: -3 })).toBe("realign");
     expect(decide({ audioPaused: true, drift: 3 })).toBe("realign");
     expect(decide({ audioPaused: true, drift: 3, videoStarved: true })).toBe("hold");
@@ -50,7 +54,7 @@ describe("decideExternalAudioSync", () => {
   it("keeps holding until the video has actually caught up", () => {
     expect(decide({ held: true, drift: 0.9 })).toBe("wait");
     expect(decide({ held: true, drift: 0.2 })).toBe("wait");
-    expect(decide({ held: true, drift: 0.1 })).toBe("resume");
+    expect(decide({ held: true, drift: 0.05 })).toBe("resume");
     expect(decide({ held: true, drift: -0.4 })).toBe("resume");
   });
 
@@ -73,7 +77,7 @@ describe("decideExternalAudioSync", () => {
   it("treats a starved video as not-advancing even if its clock moved recently", () => {
     // Right after a quality switch the progress sampler still reports the old
     // clock as advancing; readyState is the immediate signal that it is not.
-    expect(decide({ drift: 0.6, videoStarved: true })).toBe("hold");
+    expect(decide({ drift: 0.4, videoStarved: true })).toBe("hold");
     expect(decide({ drift: 5, videoStarved: true, msSinceLastRealign: 0 })).toBe("hold");
   });
 
@@ -116,5 +120,15 @@ describe("decideExternalAudioStall", () => {
     expect(decideExternalAudioStall({ ...stalled, audioPaused: true })).toBe("none");
     expect(decideExternalAudioStall({ ...stalled, held: true })).toBe("none");
     expect(decideExternalAudioStall({ ...stalled, audioSeeking: true })).toBe("none");
+  });
+});
+
+describe("externalAudioRateForDrift", () => {
+  it("closes audible drift quickly without a seek", () => {
+    expect(externalAudioRateForDrift(1, 0)).toBe(1);
+    expect(externalAudioRateForDrift(1, 0.2)).toBeCloseTo(0.94);
+    expect(externalAudioRateForDrift(1, -0.2)).toBeCloseTo(1.06);
+    expect(externalAudioRateForDrift(1, 2)).toBeCloseTo(0.88);
+    expect(externalAudioRateForDrift(1.5, -2)).toBeCloseTo(1.62);
   });
 });

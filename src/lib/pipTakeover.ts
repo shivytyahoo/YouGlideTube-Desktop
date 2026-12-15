@@ -14,7 +14,7 @@
 export const TAKEOVER_SEEK_TOLERANCE_SECONDS = 0.35;
 
 /** Drift worth correcting with a silent re-seek while the pop-out warms up. */
-export const WARMUP_SEEK_TOLERANCE_SECONDS = 0.5;
+export const WARMUP_SEEK_TOLERANCE_SECONDS = 0.75;
 
 /** How far past a buffered range's end a target still counts as buffered. */
 export const BUFFERED_RANGE_TOLERANCE_SECONDS = 1;
@@ -42,16 +42,6 @@ export function positionIsBuffered(
       positionSeconds >= range.start - toleranceSeconds &&
       positionSeconds <= range.end + toleranceSeconds,
   );
-}
-
-/** True when the pop-out has drifted far enough from the live position to be worth a silent re-seek while it warms up. */
-export function warmupSeekNeeded(
-  currentTimeSeconds: number,
-  targetSeconds: number,
-  toleranceSeconds: number = WARMUP_SEEK_TOLERANCE_SECONDS,
-): boolean {
-  if (!Number.isFinite(currentTimeSeconds) || !Number.isFinite(targetSeconds)) return false;
-  return Math.abs(targetSeconds - currentTimeSeconds) > toleranceSeconds;
 }
 
 /**
@@ -110,4 +100,124 @@ export function decideTakeoverSeek(input: {
     return { seek: true, reason: "buffered" };
   }
   return { seek: true, reason: "exact" };
+}
+
+/** Buffered media the pop-out must hold before the main window may stop. */
+export const TAKEOVER_READY_BUFFER_SECONDS = 5;
+
+/** How closely the silent pop-out must shadow the live position before the swap. */
+export const TAKEOVER_READY_DRIFT_SECONDS = 0.75;
+
+/** Buffered media required after a takeover seek before it becomes audible. */
+export const TAKEOVER_SEEK_BUFFER_SECONDS = 2.5;
+
+export interface BufferedMediaLike {
+  buffered: {
+    length: number;
+    start: (index: number) => number;
+    end: (index: number) => number;
+  };
+}
+
+/** Snapshot a media element's buffered ranges for the pure decisions below. */
+export function bufferedRangesFromMedia(media: BufferedMediaLike | null | undefined): BufferedRange[] {
+  if (!media) return [];
+  const ranges: BufferedRange[] = [];
+  for (let index = 0; index < media.buffered.length; index += 1) {
+    try {
+      ranges.push({ start: media.buffered.start(index), end: media.buffered.end(index) });
+    } catch {
+      // A range can disappear between reading length and reading it.
+    }
+  }
+  return ranges;
+}
+
+/** Seconds of media buffered contiguously ahead of a position. */
+export function bufferedAheadSeconds(ranges: BufferedRange[], positionSeconds: number): number {
+  if (!Number.isFinite(positionSeconds) || positionSeconds < 0) return 0;
+  let ahead = 0;
+  for (const range of ranges) {
+    if (positionSeconds >= range.start - 0.25 && positionSeconds <= range.end) {
+      ahead = Math.max(ahead, range.end - positionSeconds);
+    }
+  }
+  return ahead;
+}
+
+export interface TakeoverReadyInput {
+  playing: boolean;
+  seeking: boolean;
+  readyState: number;
+  currentTimeSeconds: number;
+  durationSeconds: number;
+  buffered: BufferedRange[];
+  /** Latest live position from the main window, when one has arrived. */
+  targetSeconds?: number | null;
+  /** Separate audio element state, when playback uses one. */
+  audio?: {
+    paused: boolean;
+    seeking: boolean;
+    readyState: number;
+    currentTimeSeconds: number;
+    buffered: BufferedRange[];
+  } | null;
+}
+
+/**
+ * First frame is not readiness. The old signal fired as soon as decoding
+ * started, so the main window stopped while the pop-out held perhaps one
+ * segment; the next segment arriving late was the visible PiP stutter.
+ * Readiness now means the pop-out is playing, is shadowing the live
+ * position closely (or can seek inside its own buffer), and already holds
+ * several seconds of both picture and separate audio.
+ */
+export function popoutReadyForTakeover(input: TakeoverReadyInput): boolean {
+  if (!input.playing || input.seeking || input.readyState < 3) return false;
+  if (!Number.isFinite(input.currentTimeSeconds) || input.currentTimeSeconds < 0) return false;
+
+  const remaining =
+    Number.isFinite(input.durationSeconds) && input.durationSeconds > 0
+      ? Math.max(0, input.durationSeconds - input.currentTimeSeconds)
+      : TAKEOVER_READY_BUFFER_SECONDS;
+  const requiredBuffer = Math.min(TAKEOVER_READY_BUFFER_SECONDS, remaining);
+  if (bufferedAheadSeconds(input.buffered, input.currentTimeSeconds) < requiredBuffer) return false;
+
+  if (input.audio) {
+    if (input.audio.paused || input.audio.seeking || input.audio.readyState < 3) return false;
+    if (Math.abs(input.audio.currentTimeSeconds - input.currentTimeSeconds) > 0.35) return false;
+    if (
+      bufferedAheadSeconds(input.audio.buffered, input.audio.currentTimeSeconds) <
+      Math.min(3, remaining)
+    ) {
+      return false;
+    }
+  }
+
+  if (input.targetSeconds === null || input.targetSeconds === undefined) return true;
+  if (!Number.isFinite(input.targetSeconds)) return false;
+  if (Math.abs(input.targetSeconds - input.currentTimeSeconds) <= TAKEOVER_READY_DRIFT_SECONDS) {
+    return true;
+  }
+  return bufferedAheadSeconds(input.buffered, input.targetSeconds) >= 3;
+}
+
+export type WarmupSeekDecision = "none" | "buffered" | "exact" | "wait";
+
+/**
+ * Warm-up seeks used to fire on any drift over half a second, repeatedly
+ * flushing the buffer the pop-out was trying to build. Seek freely inside
+ * buffered media; outside it, only a large drift is worth paying a silent
+ * rebuffer for, and small drift is left for the takeover decision.
+ */
+export function decideWarmupSeek(input: {
+  currentTimeSeconds: number;
+  targetSeconds: number;
+  buffered: BufferedRange[];
+}): WarmupSeekDecision {
+  const drift = Math.abs(input.targetSeconds - input.currentTimeSeconds);
+  if (!Number.isFinite(drift) || drift <= WARMUP_SEEK_TOLERANCE_SECONDS) return "none";
+  if (bufferedAheadSeconds(input.buffered, input.targetSeconds) >= 2) return "buffered";
+  if (drift > 5) return "exact";
+  return "wait";
 }

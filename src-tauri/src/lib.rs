@@ -117,8 +117,8 @@ use commands::notifications::{
 #[cfg(not(target_os = "macos"))]
 use commands::pip::PIP_WINDOW_LABEL;
 use commands::pip::{
-    PipState, close_pip_window, focus_main_window, focus_pip_source_window, open_pip_window,
-    pip_session, pip_window_ready, set_pip_always_on_top,
+    PipState, focus_main_window, focus_pip_source_window, open_pip_window, park_pip_window,
+    pip_session, pip_window_ready, prewarm_pip_window, set_pip_always_on_top,
 };
 use commands::process::relaunch_app;
 use commands::recognition::recognize_song;
@@ -811,7 +811,8 @@ pub fn run() {
             open_app_window,
             app_window_session,
             pip_session,
-            close_pip_window,
+            prewarm_pip_window,
+            park_pip_window,
             set_pip_always_on_top,
             pip_window_ready,
             focus_main_window,

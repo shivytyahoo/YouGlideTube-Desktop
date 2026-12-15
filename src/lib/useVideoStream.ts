@@ -133,13 +133,32 @@ const selectVariantByBandwidth = (
   );
 };
 
-const browserSupportsDash = (info: StreamInfo) =>
-  typeof MediaSource !== "undefined" &&
-  typeof MediaSource.isTypeSupported === "function" &&
-  info.variants.some((variant) => !!variant.mimeType && MediaSource.isTypeSupported(variant.mimeType)) &&
-  info.audioTracks.some((track) => !!track.mimeType && MediaSource.isTypeSupported(track.mimeType));
+const isMuxedVariant = (variant: StreamVariant): boolean => variant.hasAudio && !variant.isVideoOnly;
 
-const computeAvailableSourceModes = (info: StreamInfo, preferDirect = false): SourceMode[] => {
+const browserSupportsDash = (info: StreamInfo, selectedVariant?: StreamVariant | null) => {
+  if (
+    typeof MediaSource === "undefined" ||
+    typeof MediaSource.isTypeSupported !== "function" ||
+    !info.audioTracks.some((track) => !!track.mimeType && MediaSource.isTypeSupported(track.mimeType))
+  ) {
+    return false;
+  }
+  // The representation playback will actually start on must be decodable.
+  // "Some other variant is supported" used to send an unsupported selected
+  // codec into MSE and only discover the problem after a stall.
+  if (selectedVariant?.isVideoOnly) {
+    return !!selectedVariant.mimeType && MediaSource.isTypeSupported(selectedVariant.mimeType);
+  }
+  return info.variants.some(
+    (variant) => !!variant.mimeType && MediaSource.isTypeSupported(variant.mimeType),
+  );
+};
+
+const computeAvailableSourceModes = (
+  info: StreamInfo,
+  preferDirect = false,
+  selectedVariant?: StreamVariant | null,
+): SourceMode[] => {
   const modes: SourceMode[] = [];
   const isLive = !!info.isLive;
 
@@ -148,11 +167,13 @@ const computeAvailableSourceModes = (info: StreamInfo, preferDirect = false): So
   const hasDirect =
     !isLive &&
     ((info.variants || []).some((v) => v.isPlayable && (v.hasAudio || canUseAdaptive)) || !!info.localUrl);
-  const hasDashNative = !!info.dashManifestUrl && browserSupportsDash(info);
-  // A fast direct win plays its progressive URLs straight, instead of
-  // routing them through dash.js and the (possibly synthetic) manifest —
-  // but only when direct covers the preferred quality; a direct answer
-  // capped below it still goes through DASH first.
+  const hasDashNative = !!info.dashManifestUrl && browserSupportsDash(info, selectedVariant);
+  // Only a muxed progressive file is played straight. A video-only variant
+  // plus a second <audio> element has two clocks, two buffers and a full
+  // element reload on every quality change; the manifest for those same
+  // links keeps audio and video on one MSE timeline and turns a quality
+  // change into a representation switch, so adaptive playback goes there
+  // first and direct stays as the fallback.
   if (preferDirect && hasDirect) modes.push("direct");
   if (hasDashNative) modes.push("dash-native");
   if (hasDirect && !modes.includes("direct")) modes.push("direct");
@@ -162,22 +183,89 @@ const computeAvailableSourceModes = (info: StreamInfo, preferDirect = false): So
   return modes;
 };
 
-/** The clients that answer with plain direct URLs: their win plays
- * straight, not through a manifest. The web clients (MWEB, WEB) answer
- * with a SABR session instead, so they keep the manifest first. */
+/** The clients that answer with plain direct URLs. The web clients (MWEB,
+ * WEB) answer with a SABR session instead, so they keep the manifest first. */
 const DIRECT_CLIENT_NAMES = new Set(["VISIONOS", "IOS_PRODUCER", "ANDROID_VR", "ANDROID_KIDS", "ANDROID", "TVHTML5"]);
 
-/** Whether the winning client's direct variants cover the preferred
- * quality: then Auto plays the progressive URLs directly instead of
- * routing them through dash.js. */
+/**
+ * Whether a muxed progressive variant covers the preferred quality. Adaptive
+ * heights deliberately do not count: counting them was what routed split
+ * audio/video into the separate-element player whenever the top adaptive
+ * rung reached the preference, which is where the late-syncing audio and
+ * the multi-second quality-change freezes came from.
+ */
 export const directCoversPreferredQuality = (info: StreamInfo, preferredQuality: string): boolean => {
   if (!info.resolvedClient || !DIRECT_CLIENT_NAMES.has(info.resolvedClient)) return false;
+  const muxed = (info.variants || []).filter((variant) => variant.isPlayable && isMuxedVariant(variant));
+  if (muxed.length === 0) return false;
   if (preferredQuality === "Auto") return true;
   const target = Number.parseInt(preferredQuality, 10);
   if (!Number.isFinite(target)) return true;
-  const top = Math.max(0, ...(info.variants || []).map((variant) => variant.height || 0));
+  const top = Math.max(0, ...muxed.map((variant) => variant.height || 0));
   return top >= target;
 };
+
+/** The variant playback would start on for a quality choice, before a transport is picked. */
+const initialVariantForQuality = (
+  info: StreamInfo,
+  preferredQuality: string,
+  preferredCodec: string,
+  qualityId?: string | null,
+): StreamVariant | null => {
+  const canUseAdaptive = (info.audioTracks || []).some((track) => !!track.localUrl);
+  if (qualityId && qualityId !== "auto") {
+    return (info.variants || []).find((variant) => variant.id === qualityId) ?? null;
+  }
+  if (preferredQuality === "Auto") {
+    return selectVariantByBandwidth(info.variants || [], canUseAdaptive, preferredCodec);
+  }
+  return selectPreferredStreamVariant(info.variants || [], preferredQuality, preferredCodec, canUseAdaptive);
+};
+
+/**
+ * Direct playback is preferred only when the exact variant that would start
+ * is muxed. A preferred height reached only by a video-only rung, or a codec
+ * preference that picks a video-only rung at a height a muxed file also
+ * offers, must not silently become separate-element playback.
+ */
+export const shouldPreferDirectPlayback = (
+  info: StreamInfo,
+  preferredQuality: string,
+  preferredCodec: string,
+  qualityId?: string | null,
+): boolean => {
+  if (info.isLive || !directCoversPreferredQuality(info, preferredQuality)) return false;
+  const initial = initialVariantForQuality(info, preferredQuality, preferredCodec, qualityId);
+  return !!initial && initial.isPlayable && isMuxedVariant(initial);
+};
+
+/** The Auto transport order for a resolved video and the quality it starts at. */
+export const orderSourceModesForStream = (
+  info: StreamInfo,
+  preferredQuality: string,
+  preferredCodec: string,
+  qualityId?: string | null,
+): SourceMode[] => {
+  const initial = initialVariantForQuality(info, preferredQuality, preferredCodec, qualityId);
+  return computeAvailableSourceModes(
+    info,
+    shouldPreferDirectPlayback(info, preferredQuality, preferredCodec, qualityId),
+    initial,
+  );
+};
+
+/**
+ * A manual pick of a video-only rung while playing a muxed file directly
+ * upgrades to the manifest instead of swapping the element source and
+ * starting a second audio clock beside it.
+ */
+export const shouldUpgradeQualityPickToDash = (info: StreamInfo | null, variant: StreamVariant): boolean =>
+  !!info &&
+  !info.isLive &&
+  !!info.dashManifestUrl &&
+  variant.isPlayable &&
+  variant.isVideoOnly &&
+  browserSupportsDash(info, variant);
 
 /** Which client resolves the video. A preference over the backend, never a
  * hard requirement on the transport: a forced client that cannot play the
@@ -347,11 +435,12 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     }
   }, []);
 
-  /** The Auto order for a resolved video, with a fast direct win first when
-   * its progressive URLs cover the preferred quality. */
-  const orderModesForVideo = useCallback((info: StreamInfo): SourceMode[] => {
-    return computeAvailableSourceModes(info, directCoversPreferredQuality(info, preferredQuality));
-  }, [preferredQuality]);
+  /** The Auto order for a resolved video at the quality it starts on. */
+  const orderModesForVideo = useCallback(
+    (info: StreamInfo, qualityId?: string | null): SourceMode[] =>
+      orderSourceModesForStream(info, preferredQuality, preferredCodec, qualityId),
+    [preferredCodec, preferredQuality],
+  );
 
   const publishCaptions = useCallback(
     (tracks: CaptionTrack[]) => {
@@ -527,7 +616,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         const handoff = resolveHandoff(currentVideo, !!info.isLive);
         handResumeToSource(handoff.resumeTime);
 
-        const availableModes = orderModesForVideo(info);
+        const availableModes = orderModesForVideo(info, initialQualityId);
         setAvailableSourceModes(availableModes);
         const initialMode: SourceMode = availableModes[0] || "unavailable";
         attemptedModesRef.current.add(initialMode);
@@ -591,13 +680,41 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
 
   const onSelectQuality = useCallback(
     (variant: StreamVariant | "auto") => {
+      const info = streamInfoRef.current;
+      const upgradeToDash = (qualityId: string) => {
+        if (!info) return false;
+        handResumeToSource(positionNow());
+        setSelectedQualityId(qualityId);
+        usePlayerStore.getState().setSelectedQualityId(qualityId);
+        setAvailableSourceModes(orderModesForVideo(info, qualityId));
+        // The manual upgrade is not a failure of direct playback: leave it
+        // available as the fallback if the manifest cannot play.
+        attemptedModesRef.current = new Set<SourceMode>(["dash-native"]);
+        setSourceMode("dash-native");
+        setSourceForMode(info, "dash-native", qualityId, preferredCodec);
+        setIsPlaying(true);
+        recordPlayerEvent(`video quality pick upgraded to dash-native quality=${qualityId}`);
+        return true;
+      };
+
       if (variant === "auto") {
+        if (dashManifestUrl) {
+          setSelectedQualityId("auto");
+          usePlayerStore.getState().setSelectedQualityId("auto");
+          setIsPlaying(true);
+          return;
+        }
+        const canUseAdaptive = audioTracks.some((track) => !!track.localUrl);
+        const chosenVariant = selectVariantByBandwidth(streamVariants, canUseAdaptive, preferredCodec);
+        // Auto is an adaptive decision. Let dash.js ABR make it on the shared
+        // audio/video timeline instead of guessing from a downlink estimate
+        // and then trying to keep a second element in sync.
+        if (chosenVariant && shouldUpgradeQualityPickToDash(info, chosenVariant) && upgradeToDash("auto")) {
+          return;
+        }
         setSelectedQualityId("auto");
         usePlayerStore.getState().setSelectedQualityId("auto");
         setIsPlaying(true);
-        if (dashManifestUrl) return;
-        const canUseAdaptive = audioTracks.some((track) => !!track.localUrl);
-        const chosenVariant = selectVariantByBandwidth(streamVariants, canUseAdaptive, preferredCodec);
         if (chosenVariant) {
           handResumeToSource(positionNow());
           setStreamUrl(chosenVariant.localUrl);
@@ -614,13 +731,23 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         setIsPlaying(true);
         return;
       }
+      if (shouldUpgradeQualityPickToDash(info, variant) && upgradeToDash(variant.id)) return;
       handResumeToSource(positionNow());
       setSelectedQualityId(variant.id);
       usePlayerStore.getState().setSelectedQualityId(variant.id);
       setStreamUrl(variant.localUrl);
       setIsPlaying(true);
     },
-    [audioTracks, dashManifestUrl, preferredCodec, setIsPlaying, streamVariants, handResumeToSource],
+    [
+      audioTracks,
+      dashManifestUrl,
+      handResumeToSource,
+      orderModesForVideo,
+      preferredCodec,
+      setIsPlaying,
+      setSourceForMode,
+      streamVariants,
+    ],
   );
 
   const onRetrySource = useCallback(
@@ -639,7 +766,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
       if (!info || hardRetryInFlightRef.current) return;
       // The fallback walk follows the saved method's order, so a preferred
       // mode that failed is retried only after its siblings are exhausted.
-      const available = orderModesForVideo(info);
+      const available = orderModesForVideo(info, selectedQualityId);
       const resumeAt = positionNow();
 
       attemptedModesRef.current.add(sourceMode);
@@ -764,7 +891,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         setStreamErrorKind(null);
         handResumeToSource(resumeAt);
 
-        const modes = orderModesForVideo(info);
+        const modes = orderModesForVideo(info, initialQualityId);
         const mode = modes[0] || "unavailable";
         setAvailableSourceModes(modes);
         attemptedModesRef.current.add(mode);

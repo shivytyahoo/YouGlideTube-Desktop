@@ -5,11 +5,11 @@ import { usePlayerStore } from "../store/usePlayerStore";
 import { logToBackend } from "./diagnostics";
 import { CURRENT_WINDOW_LABEL } from "./appWindow";
 import { SETTINGS } from "./settings/schema";
-import { readStreamInfoEntry } from "./streamResolution";
+import { HANDOFF_STREAM_MAX_AGE_MS, readStreamInfoEntry } from "./streamResolution";
 import { extrapolatedPosition } from "./pipTakeover";
 import {
   PIP_EVENTS,
-  closePipWindow,
+  parkPipWindow,
   openPipWindow,
   type PipHandbackPayload,
   type PipReadyPayload,
@@ -27,14 +27,14 @@ export const PIP_RETURN_REQUEST_EVENT = "youglidetube:pip-return-requested";
  * playback stays here: swapping into a pop-out that never started decoding is
  * how the video ended up playing with no audio at all.
  */
-const HANDOFF_READY_TIMEOUT_MS = 10_000;
+const HANDOFF_READY_TIMEOUT_MS = 15_000;
 
 /**
  * How long the swap waits for the pop-out to confirm it is audible before this
  * window stops anyway. The pop-out unmutes only after its takeover seek has
  * settled, so this covers that seek plus the event round trip.
  */
-const TAKEOVER_APPLIED_TIMEOUT_MS = 2_500;
+const TAKEOVER_APPLIED_TIMEOUT_MS = 7_000;
 
 /** How often the main window tells a warming-up pop-out where playback has reached. */
 const WARMUP_PROGRESS_INTERVAL_MS = 250;
@@ -163,7 +163,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
   const currentIndex = hasQueue ? Math.max(store.currentIndex, 0) : 0;
   const settingsValues = useAppSettingsStore.getState().values;
   const alwaysOnTop = settingsValues[SETTINGS.PIP_ALWAYS_ON_TOP] !== "false";
-  const cachedStream = readStreamInfoEntry(video.id);
+  const cachedStream = readStreamInfoEntry(video.id, HANDOFF_STREAM_MAX_AGE_MS);
   // A paused handoff has nothing to keep playing through, so it swaps at once.
   const silentUntilTakeover = store.isPlaying;
   const handoffId = newHandoffId();
@@ -308,7 +308,10 @@ export async function requestPopoutReturn(): Promise<void> {
   await emit(PIP_RETURN_REQUEST_EVENT).catch(() => {});
 }
 
-/** Closes the pop-out outright — used when this window takes over playback. */
+/**
+ * Parks the pop-out — used when this window takes over playback. The shell
+ * stays warm and hidden for the next minimize instead of being destroyed.
+ */
 export async function dismissPopoutPlayer(): Promise<void> {
-  await closePipWindow().catch(() => {});
+  await parkPipWindow().catch(() => {});
 }

@@ -449,6 +449,47 @@ describe("playback method preference", () => {
     } finally { await act(async () => root.unmount()); }
   });
 
+  it("routes adaptive qualities through DASH even when a fast client covers the preference", async () => {
+    const adaptiveInfo = {
+      ...fullInfo,
+      resolvedClient: "VISIONOS",
+      variants: [
+        { id: "18", localUrl: "muxed360", mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"', qualityLabel: "360p", height: 360, isPlayable: true, isDefault: false, hasAudio: true, isVideoOnly: false, deliveryMethod: "progressive" },
+        { id: "137", localUrl: "video1080", mimeType: 'video/mp4; codecs="avc1.640028"', qualityLabel: "1080p", height: 1080, isPlayable: true, isDefault: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive" },
+        { id: "313", localUrl: "video2160", mimeType: 'video/webm; codecs="vp9"', qualityLabel: "2160p", height: 2160, isPlayable: true, isDefault: false, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive" },
+      ],
+    };
+    const { state, root } = await mountWithMethod("visionos", adaptiveInfo as never, "1080p");
+    try {
+      // Regression: the adaptive top height used to make this "direct", which
+      // split audio onto a second element and froze on quality changes.
+      expect(state.latest.sourceMode).toBe("dash-native");
+      expect(state.latest.availableSourceModes).toEqual(["dash-native", "direct", "sabr-dash", "hls"]);
+      expect(state.latest.selectedQualityId).toBe("137");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("upgrades a manual adaptive quality pick from direct playback to DASH at the same position", async () => {
+    const mixedInfo = {
+      ...fullInfo,
+      resolvedClient: "VISIONOS",
+      variants: [
+        { id: "22", localUrl: "muxed720", mimeType: 'video/mp4; codecs="avc1.64001F, mp4a.40.2"', qualityLabel: "720p", height: 720, isPlayable: true, isDefault: true, hasAudio: true, isVideoOnly: false, deliveryMethod: "progressive" },
+        { id: "137", localUrl: "video1080", mimeType: 'video/mp4; codecs="avc1.640028"', qualityLabel: "1080p", height: 1080, isPlayable: true, isDefault: false, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive" },
+      ],
+    };
+    const { state, root } = await mountWithMethod("visionos", mixedInfo as never, "720p");
+    try {
+      expect(state.latest.sourceMode).toBe("direct");
+      await act(async () => state.latest.notePlaybackTime(42));
+      await act(async () => state.latest.onSelectQuality(mixedInfo.variants[1] as never));
+      expect(state.latest.sourceMode).toBe("dash-native");
+      expect(state.latest.dashManifestUrl).toBe("manifest");
+      expect(state.latest.selectedQualityId).toBe("137");
+      expect(state.latest.resumeTime).toBe(42);
+    } finally { await act(async () => root.unmount()); }
+  });
+
   it("keeps dash first when direct tops out below the preferred quality", async () => {
     const { state, root } = await mountWithMethod("visionos", { ...fullInfo, resolvedClient: "VISIONOS" } as never);
     try {

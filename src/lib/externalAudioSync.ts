@@ -31,9 +31,9 @@
  * which a quality switch lets the audio sprint ahead of the rebuffering video.
  */
 
-export const AUDIO_DRIFT_TOLERANCE_SECONDS = 0.5;
+export const AUDIO_DRIFT_TOLERANCE_SECONDS = 0.22;
 export const AUDIO_RESYNC_MIN_INTERVAL_MS = 1200;
-export const AUDIO_HOLD_RELEASE_DRIFT_SECONDS = 0.12;
+export const AUDIO_HOLD_RELEASE_DRIFT_SECONDS = 0.07;
 
 /** `HTMLMediaElement.HAVE_CURRENT_DATA` — the element can accept a seek. */
 const HAVE_CURRENT_DATA = 2;
@@ -137,4 +137,18 @@ export function decideExternalAudioStall({
   if (audioPaused || held || audioSeeking) return "none";
   if (frozenMs < EXTERNAL_AUDIO_STALL_MS || videoAdvancedSeconds < 2) return "none";
   return recoveryAttempts < maxRecoveryAttempts ? "reload" : "fallback";
+}
+
+/**
+ * Playback rate that walks a small remaining drift back to zero without a
+ * seek. The old trim capped the correction at 0.05x, so half a second of
+ * drift took about ten seconds to close and stayed plainly audible the
+ * whole time. A stronger proportional trim closes the same gap in roughly
+ * two seconds; pitch preservation keeps it from sounding like a speed change.
+ */
+export function externalAudioRateForDrift(playbackRate: number, driftSeconds: number): number {
+  const base = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  if (!Number.isFinite(driftSeconds) || Math.abs(driftSeconds) <= 0.04) return base;
+  const correction = Math.max(-0.12, Math.min(0.12, driftSeconds * 0.3));
+  return Math.max(0.25, base - correction);
 }

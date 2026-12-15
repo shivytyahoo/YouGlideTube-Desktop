@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as dashjs from "dashjs";
 import { createProxiedDashPlayer } from "../../lib/dashSetup";
+import { chooseDashAudioTrack } from "../../lib/dashAudioTrack";
+import { cappedDashBufferSeconds } from "../../lib/dashBufferBudget";
 import {
   AudioLines,
   Bug,
@@ -66,6 +68,7 @@ interface ShortVideoSurfaceProps {
   qualities: StreamVariant[];
   captions: CaptionTrack[];
   selectedQualityId: string;
+  selectedVariantId?: string | null;
   onSelectQuality: (variant: StreamVariant | "auto") => void;
   poster?: string;
   active: boolean;
@@ -81,6 +84,8 @@ interface ShortVideoSurfaceProps {
   onPlayingChange?: (playing: boolean) => void;
   onRequestAdvance?: () => void;
   onError?: () => void;
+  /** Returns true when a direct fallback took over from a failed DASH source. */
+  onDashError?: () => boolean;
 }
 
 type SettingsPane = "root" | "speed" | "quality" | "resize" | "captions" | "audio";
@@ -149,6 +154,7 @@ export function ShortVideoSurface({
   qualities,
   captions,
   selectedQualityId,
+  selectedVariantId,
   onSelectQuality,
   poster,
   active,
@@ -162,6 +168,7 @@ export function ShortVideoSurface({
   onPlayingChange,
   onRequestAdvance,
   onError,
+  onDashError,
 }: ShortVideoSurfaceProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -240,9 +247,18 @@ export function ShortVideoSurface({
     audioTracks.find((track) => track.isDefault) ??
     audioTracks[0] ??
     null;
-  const selectedVariant = qualities.find((quality) => quality.id === selectedQualityId) ?? null;
+  const selectedVariant =
+    qualities.find((quality) => quality.id === selectedVariantId) ??
+    qualities.find((quality) => quality.id === selectedQualityId) ??
+    null;
   const selectedQualityLabel =
     selectedQualityId === "auto" ? "Auto" : selectedVariant?.qualityLabel || selectedQualityId;
+  // In DASH only adaptive rows are representations; muxed rows would promise
+  // a quality the manifest does not contain.
+  const menuQualities =
+    dashUrl && !videoUrl && qualities.some((quality) => quality.isVideoOnly)
+      ? qualities.filter((quality) => quality.isVideoOnly)
+      : qualities;
   const videoFit = usePlayerStore((state) => state.videoFit);
   const setVideoFit = usePlayerStore((state) => state.setVideoFit);
   const { geometry: videoFitGeometry, videoSize } = useVideoFitGeometry(
@@ -256,6 +272,57 @@ export function ShortVideoSurface({
 
   const useDirect = !!videoUrl;
   const hasSeparateAudio = useDirect && !!audioUrl && audioUrl !== videoUrl;
+
+  // Quality and audio-language picks inside DASH are representation/track
+  // switches on the running player: no teardown, no reload, no position loss.
+  const applyDashSelection = useCallback(() => {
+    const player = dashRef.current;
+    if (!player) return;
+    try {
+      const auto = selectedQualityId === "auto";
+      player.updateSettings({
+        streaming: {
+          abr: { autoSwitchBitrate: { video: auto, audio: false } },
+          buffer: {
+            fastSwitchEnabled: true,
+            bufferTimeAtTopQuality: cappedDashBufferSeconds(12, selectedVariant?.bitrate),
+          },
+        },
+      });
+      if (!auto && selectedVariantId) {
+        const representations = player.getRepresentationsByType?.("video") ?? [];
+        if (representations.some((representation) => representation.id === selectedVariantId)) {
+          player.setRepresentationForTypeById("video", selectedVariantId, false);
+        }
+      }
+      const audioTracksForDash = player.getTracksFor?.("audio") ?? [];
+      const chosenAudio = chooseDashAudioTrack(
+        audioTracksForDash.map((track, index) => ({
+          id: track.id ?? undefined,
+          index,
+          lang: track.lang ?? undefined,
+          labels: track.labels?.map((label) => ({ text: label.text })),
+          roles: track.roles ?? undefined,
+        })),
+        selectedAudioTrack,
+      );
+      const targetAudio =
+        chosenAudio?.index !== undefined ? audioTracksForDash[chosenAudio.index] : null;
+      const currentAudio = player.getCurrentTrackFor?.("audio");
+      if (targetAudio && currentAudio !== targetAudio) {
+        player.setCurrentTrack?.(targetAudio);
+      }
+    } catch {
+      // A representation the manifest does not carry leaves playback as it is.
+    }
+  }, [selectedAudioTrack, selectedQualityId, selectedVariant, selectedVariantId]);
+  const applyDashSelectionRef = useRef(applyDashSelection);
+  applyDashSelectionRef.current = applyDashSelection;
+
+  useEffect(() => {
+    if (!active || useDirect || !dashUrl) return;
+    applyDashSelection();
+  }, [active, applyDashSelection, dashUrl, useDirect]);
   useVideoEq(videoRef, audioRef, hasSeparateAudio ? audioUrl : null, 1);
   const eqActive = useEqActive();
   const eqEditorHosted = useEqStore((s) => s.editorHosted);
@@ -509,7 +576,7 @@ export function ShortVideoSurface({
           }
           if (audio.currentTime - video.currentTime > AUDIO_DRIFT_TOLERANCE_SECONDS) return;
           realignAudio(false);
-        }, 1_000);
+        }, 250);
       }
 
       video.load();
@@ -529,13 +596,19 @@ export function ShortVideoSurface({
       video.loop = shouldLoop;
       video.muted = mutedRef.current;
       video.volume = volumeRef.current;
-      const player = createProxiedDashPlayer(dashUrl, { buffer: { bufferToKeep: 12, bufferTimeDefault: 3 } });
+      const player = createProxiedDashPlayer(dashUrl, {
+        abr: { autoSwitchBitrate: { video: false, audio: false } },
+        buffer: { bufferToKeep: 12, bufferTimeDefault: 6, bufferTimeAtTopQuality: 12, fastSwitchEnabled: true },
+      });
       const dashEvents = dashjs.MediaPlayer.events;
       const playDash = () => {
+        applyDashSelectionRef.current();
         if (userPausedRef.current) return;
         void video.play().catch(() => {});
       };
-      const handleDashError = () => onError?.();
+      const handleDashError = () => {
+        if (!onDashError?.()) onError?.();
+      };
       const handleEnded = () => {
         if (shouldLoop || autoAdvanceFiredRef.current) return;
         autoAdvanceFiredRef.current = true;
@@ -544,7 +617,7 @@ export function ShortVideoSurface({
       player.on(dashEvents.STREAM_INITIALIZED, playDash);
       player.on(dashEvents.ERROR, handleDashError);
       video.addEventListener("ended", handleEnded);
-      player.initialize(video, dashUrl, true);
+      player.initialize(video, dashUrl, !wasPaused, resumeTime > 0 ? resumeTime : undefined);
       dashRef.current = player;
 
       return () => {
@@ -556,7 +629,7 @@ export function ShortVideoSurface({
     }
 
     return teardown;
-  }, [active, dashUrl, hasSeparateAudio, onRequestAdvance, playbackMode, shouldLoop, useDirect, videoId, videoUrl]);
+  }, [active, dashUrl, hasSeparateAudio, onDashError, onError, onRequestAdvance, playbackMode, shouldLoop, useDirect, videoId, videoUrl]);
 
   // Another audio language is only another audio file: the picture, its position and a pause all stay.
   useEffect(() => {
@@ -1046,7 +1119,7 @@ export function ShortVideoSurface({
                 }}
               />
               {groupedQualityEnabled
-                ? groupQualitiesByLabel(qualities).map(([label, variants]) => (
+                ? groupQualitiesByLabel(menuQualities).map(([label, variants]) => (
                     <div key={label}>
                       <div className="px-3 pb-1 pt-2 text-xs font-bold text-chrome-zinc-400">
                         {label}
@@ -1069,7 +1142,7 @@ export function ShortVideoSurface({
                       ))}
                     </div>
                   ))
-                : qualities.map((quality) => (
+                : menuQualities.map((quality) => (
                     <MenuChoice
                       key={quality.id}
                       checked={

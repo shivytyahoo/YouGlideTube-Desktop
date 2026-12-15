@@ -62,6 +62,7 @@ export interface PipProgressPayload {
   positionSeconds: number;
   durationSeconds: number;
   playing: boolean;
+  sampledAtMs: number;
 }
 
 /** Pop-out → main: the queue advanced inside the pop-out. The index is not
@@ -76,6 +77,7 @@ export interface PipHandbackPayload {
   handoffId: string;
   videoId: string;
   positionSeconds: number;
+  sampledAtMs: number;
   playing: boolean;
   volume: number;
   muted: boolean;
@@ -169,8 +171,14 @@ export function getPipSession(): Promise<PipSession | null> {
   return invokeBackend("pip_session");
 }
 
-export function closePipWindow(): Promise<void> {
-  return invokeBackend("close_pip_window");
+/** Builds the hidden pop-out shell ahead of a minimize, so the transition is warm. */
+export function prewarmPipWindow(alwaysOnTop: boolean): Promise<void> {
+  return invokeBackend("prewarm_pip_window", { alwaysOnTop });
+}
+
+/** Stops and hides the pop-out, keeping its shell for the next handoff. */
+export function parkPipWindow(): Promise<void> {
+  return invokeBackend("park_pip_window");
 }
 
 export function setPipAlwaysOnTop(alwaysOnTop: boolean): Promise<void> {
