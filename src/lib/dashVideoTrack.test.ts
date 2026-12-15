@@ -4,6 +4,7 @@ import {
   allVideoRepresentations,
   autoRepresentationToSwitchTo,
   droppedLastAdaptationSet,
+  droppedLastAudioAdaptationSet,
   nearestSupportedQuality,
   pickAutoVideoTrack,
   representationLabel,
@@ -121,5 +122,28 @@ describe("nearestSupportedQuality", () => {
 
   it("has nothing to do without a chosen row", () => {
     expect(nearestSupportedQuality(undefined, supported)).toBeUndefined();
+  });
+});
+
+describe("droppedLastAudioAdaptationSet", () => {
+  it("is a failure when the last audio set drops but video sets remain", () => {
+    expect(droppedLastAudioAdaptationSet({
+      adaptationSet: { contentType: "audio", mimeType: "audio/webm" },
+      remainingAdaptationSets: [{ contentType: "video", mimeType: "video/mp4" }],
+    })).toBe(true);
+  });
+
+  it("is not a failure while another audio set remains", () => {
+    expect(droppedLastAudioAdaptationSet({
+      adaptationSet: { mimeType: "audio/webm" },
+      remainingAdaptationSets: [{ mimeType: "audio/mp4" }, { mimeType: "video/mp4" }],
+    })).toBe(false);
+  });
+
+  it("ignores a dropped video set", () => {
+    expect(droppedLastAudioAdaptationSet({
+      adaptationSet: { contentType: "video" },
+      remainingAdaptationSets: [{ contentType: "audio" }],
+    })).toBe(false);
   });
 });

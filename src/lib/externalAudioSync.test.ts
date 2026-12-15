@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AUDIO_RESYNC_MIN_INTERVAL_MS,
+  decideExternalAudioStall,
   decideExternalAudioSync,
   type ExternalAudioSyncInput,
 } from "./externalAudioSync";
@@ -76,8 +77,13 @@ describe("decideExternalAudioSync", () => {
     expect(decide({ drift: 5, videoStarved: true, msSinceLastRealign: 0 })).toBe("hold");
   });
 
-  it("does not release a hold while the video is still starved", () => {
-    expect(decide({ held: true, drift: 0.05, videoStarved: true })).toBe("wait");
+  it("releases a hold once a starved-but-advancing video catches up", () => {
+    // Buffer-edge playback can advance at readyState 2 without another
+    // playing event; holding caught-up audio would silence the video.
+    expect(decide({ held: true, drift: 0.05, videoStarved: true })).toBe("resume");
+    expect(decide({ held: true, drift: -0.4, videoStarved: true })).toBe("resume");
+    expect(decide({ held: true, drift: 0.05, videoStarved: true, videoAdvancing: false })).toBe("wait");
+    expect(decide({ held: true, drift: 0.4, videoStarved: true })).toBe("wait");
     expect(decide({ held: true, drift: 0.05, videoStarved: false })).toBe("resume");
   });
 
@@ -85,5 +91,30 @@ describe("decideExternalAudioSync", () => {
     // Moving audio forward onto a stalled clock cannot loop: only rewinding
     // audio that ran ahead can.
     expect(decide({ drift: -2, videoStarved: true })).toBe("realign");
+  });
+});
+
+describe("decideExternalAudioStall", () => {
+  const stalled = {
+    frozenMs: 3_000,
+    videoAdvancedSeconds: 3,
+    audioPaused: false,
+    held: false,
+    audioSeeking: false,
+    recoveryAttempts: 0,
+    maxRecoveryAttempts: 2,
+  };
+
+  it("reloads a frozen audio clock, then falls back when reloads run out", () => {
+    expect(decideExternalAudioStall(stalled)).toBe("reload");
+    expect(decideExternalAudioStall({ ...stalled, recoveryAttempts: 2 })).toBe("fallback");
+  });
+
+  it("does not act on a brief freeze or an intentionally paused element", () => {
+    expect(decideExternalAudioStall({ ...stalled, frozenMs: 1_000 })).toBe("none");
+    expect(decideExternalAudioStall({ ...stalled, videoAdvancedSeconds: 0.5 })).toBe("none");
+    expect(decideExternalAudioStall({ ...stalled, audioPaused: true })).toBe("none");
+    expect(decideExternalAudioStall({ ...stalled, held: true })).toBe("none");
+    expect(decideExternalAudioStall({ ...stalled, audioSeeking: true })).toBe("none");
   });
 });

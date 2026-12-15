@@ -81,8 +81,12 @@ export function decideExternalAudioSync({
   audioPaused = false,
 }: ExternalAudioSyncInput): ExternalAudioAction {
   if (held) {
-    if (videoStarved) return "wait";
-    return drift <= AUDIO_HOLD_RELEASE_DRIFT_SECONDS ? "resume" : "wait";
+    // Starved only blocks release while the audio is still ahead. A video
+    // advancing at the buffer edge (readyState 2) may never fire another
+    // playing event, so holding audio it has already caught up to would
+    // silence the rest of the video.
+    if (drift > AUDIO_HOLD_RELEASE_DRIFT_SECONDS) return "wait";
+    return videoAdvancing || !videoStarved ? "resume" : "wait";
   }
   if (audioPaused) {
     // Silence under a playing video: restart the element. Inside tolerance a
@@ -98,4 +102,39 @@ export function decideExternalAudioSync({
   if (msSinceLastRealign < AUDIO_RESYNC_MIN_INTERVAL_MS) return "wait";
   if (audioSeeking || audioReadyState < HAVE_CURRENT_DATA) return "wait";
   return "realign";
+}
+
+export const EXTERNAL_AUDIO_STALL_MS = 3_000;
+
+export interface ExternalAudioStallInput {
+  /** How long the audio clock has been frozen while the video advanced. */
+  frozenMs: number;
+  videoAdvancedSeconds: number;
+  audioPaused: boolean;
+  held: boolean;
+  audioSeeking: boolean;
+  recoveryAttempts: number;
+  maxRecoveryAttempts: number;
+}
+
+export type ExternalAudioStallAction = "none" | "reload" | "fallback";
+
+/**
+ * A separate audio element can stall on the network without an error event:
+ * its clock freezes while the video keeps playing, and drift correction alone
+ * cannot revive it. Reload it a bounded number of times, then ask the player
+ * to fall back to another source instead of staying silent.
+ */
+export function decideExternalAudioStall({
+  frozenMs,
+  videoAdvancedSeconds,
+  audioPaused,
+  held,
+  audioSeeking,
+  recoveryAttempts,
+  maxRecoveryAttempts,
+}: ExternalAudioStallInput): ExternalAudioStallAction {
+  if (audioPaused || held || audioSeeking) return "none";
+  if (frozenMs < EXTERNAL_AUDIO_STALL_MS || videoAdvancedSeconds < 2) return "none";
+  return recoveryAttempts < maxRecoveryAttempts ? "reload" : "fallback";
 }

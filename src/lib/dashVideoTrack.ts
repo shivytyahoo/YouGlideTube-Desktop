@@ -117,3 +117,34 @@ export function droppedLastAdaptationSet(event: unknown): boolean {
   const remaining = (event as { remainingAdaptationSets?: unknown[] } | null)?.remainingAdaptationSets;
   return !remaining || remaining.length === 0;
 }
+
+type AdaptationSetLike = {
+  contentType?: unknown;
+  mimeType?: unknown;
+  type?: unknown;
+};
+
+const isAudioAdaptationSet = (set: unknown): boolean => {
+  const candidate = set as AdaptationSetLike | null;
+  if (!candidate) return false;
+  return (
+    candidate.contentType === "audio" ||
+    candidate.type === "audio" ||
+    (typeof candidate.mimeType === "string" && candidate.mimeType.startsWith("audio/"))
+  );
+};
+
+/**
+ * The last audio adaptation set was dropped for lack of capabilities while
+ * video sets remain. That is not a playable stream: dash.js would continue
+ * with picture only, so the player must fall back instead of going silent.
+ */
+export function droppedLastAudioAdaptationSet(event: unknown): boolean {
+  const payload = event as {
+    adaptationSet?: unknown;
+    remainingAdaptationSets?: unknown[];
+  } | null;
+  if (!isAudioAdaptationSet(payload?.adaptationSet)) return false;
+  const remaining = payload?.remainingAdaptationSets;
+  return !remaining || !remaining.some(isAudioAdaptationSet);
+}

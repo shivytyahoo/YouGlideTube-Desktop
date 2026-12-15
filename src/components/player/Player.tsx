@@ -24,6 +24,7 @@ import {
   allVideoRepresentations,
   autoRepresentationToSwitchTo,
   droppedLastAdaptationSet,
+  droppedLastAudioAdaptationSet,
   nearestSupportedQuality,
   pickAutoVideoTrack,
   representationLabel,
@@ -84,6 +85,7 @@ import { useLookSpeed } from "../../lib/spherical/useLookSpeed";
 import {
   AUDIO_DRIFT_TOLERANCE_SECONDS,
   AUDIO_RESYNC_MIN_INTERVAL_MS,
+  decideExternalAudioStall,
   decideExternalAudioSync,
 } from "../../lib/externalAudioSync";
 import { useSubtitleSettingsSync } from "../../lib/useSubtitleSettingsSync";
@@ -394,6 +396,12 @@ export const Player: React.FC<PlayerProps> = ({
   const lastAudioPlayAttemptAtRef = useRef(0);
   const attachedAudioIdentityRef = useRef<string | null>(null);
   const videoProgressSampleRef = useRef<{ time: number; at: number } | null>(null);
+  const audioProgressSampleRef = useRef<{
+    audioTime: number;
+    at: number;
+    frozenSince: number;
+    frozenVideoTime: number;
+  } | null>(null);
 
   const {
     isPlaying,
@@ -620,12 +628,18 @@ export const Player: React.FC<PlayerProps> = ({
 
   const hasSelectedAlternateAudio =
     !!selectedAudioTrackId && !!selectedAudioTrack && !selectedAudioTrack.isDefault;
+  // The variant actually in the element decides whether it carries sound.
+  // In Auto the selected row can differ from the bandwidth-picked src; if
+  // the src is video-only while the selected row has audio, deriving this
+  // from the row would hard-mute nothing and play silently.
+  const srcQuality = src ? qualities.find((quality) => quality.localUrl === src) : undefined;
+  const srcNeedsExternalAudio = srcQuality ? !srcQuality.hasAudio : !!selectedQuality && !selectedQuality.hasAudio;
   const usesExternalAudio =
     !!selectedAudioTrack?.localUrl &&
     selectedAudioTrack.available !== false &&
     !isDashPlayback &&
     !isHlsPlayback &&
-    (hasSelectedAlternateAudio || (!!selectedQuality && !selectedQuality.hasAudio));
+    (hasSelectedAlternateAudio || srcNeedsExternalAudio);
 
   const { level: volumeLevelNow, maxLevel, setLevel: setVolumeLevel, gain: boostGain } = useVolumeLevel();
   useVideoEq(videoRef, audioRef, usesExternalAudio ? selectedAudioTrack?.localUrl ?? null : null, boostGain);
@@ -1059,7 +1073,12 @@ export const Player: React.FC<PlayerProps> = ({
   }, [onRetrySource]);
 
   const fireRetrySource = useCallback((reason: string) => {
-    if (retrySourceFiredRef.current && !reason.startsWith("buffering-stall")) return;
+    if (
+      retrySourceFiredRef.current &&
+      !reason.startsWith("buffering-stall") &&
+      !reason.startsWith("external-audio") &&
+      !reason.startsWith("dash:no-audio")
+    ) return;
     retrySourceFiredRef.current = true;
     logPlayerEventRef.current("source-mode-fallback", { reason, sourceMode });
     onRetrySourceRef.current?.(reason);
@@ -1575,6 +1594,86 @@ export const Player: React.FC<PlayerProps> = ({
       return;
     }
 
+    // Frozen-clock watchdog: a network stall can freeze the audio element
+    // without an error event while the video keeps playing. Drift realigns
+    // jump its clock forward, so only advance matching the playback rate
+    // counts as genuine progress; three frozen seconds reloads the element,
+    // and exhausted reloads fall back to another source.
+    const nowMs = performance.now();
+    if (
+      desiredPlayingRef.current &&
+      !video.paused &&
+      !video.ended &&
+      !audio.paused &&
+      !audio.ended &&
+      !audioHoldRef.current &&
+      !audio.seeking
+    ) {
+      const sample = audioProgressSampleRef.current;
+      if (!sample) {
+        audioProgressSampleRef.current = {
+          audioTime: audio.currentTime,
+          at: nowMs,
+          frozenSince: nowMs,
+          frozenVideoTime: video.currentTime,
+        };
+      } else {
+        const dtSeconds = Math.max(0, (nowMs - sample.at) / 1000);
+        const audioAdvanced = audio.currentTime - sample.audioTime;
+        const expected = dtSeconds * playbackRate;
+        const genuineProgress = audioAdvanced > expected * 0.5 && audioAdvanced < expected * 2 + 0.25;
+        if (genuineProgress) {
+          sample.frozenSince = nowMs;
+          sample.frozenVideoTime = video.currentTime;
+        }
+        sample.audioTime = audio.currentTime;
+        sample.at = nowMs;
+        const stallAction = decideExternalAudioStall({
+          frozenMs: nowMs - sample.frozenSince,
+          videoAdvancedSeconds: video.currentTime - sample.frozenVideoTime,
+          audioPaused: audio.paused,
+          held: audioHoldRef.current,
+          audioSeeking: audio.seeking,
+          recoveryAttempts: audioRecoveryAttemptsRef.current,
+          maxRecoveryAttempts: MAX_EXTERNAL_AUDIO_RECOVERIES,
+        });
+        if (stallAction === "reload") {
+          audioRecoveryAttemptsRef.current += 1;
+          logPlayerEventRef.current("external-audio-stall-reload", {
+            attempts: audioRecoveryAttemptsRef.current,
+            drift: audio.currentTime - video.currentTime,
+            audioReadyState: audio.readyState,
+            videoReadyState: video.readyState,
+          });
+          audioProgressSampleRef.current = null;
+          const resumeAt = video.currentTime;
+          const onReloaded = () => {
+            audio.removeEventListener("loadedmetadata", onReloaded);
+            lastAudioResyncAtRef.current = performance.now();
+            try {
+              audio.currentTime = resumeAt;
+            } catch {
+            }
+            resumeExternalAudioPlayback(audio, video);
+          };
+          audio.addEventListener("loadedmetadata", onReloaded);
+          audio.load();
+          return;
+        }
+        if (stallAction === "fallback") {
+          logPlayerEventRef.current("external-audio-stall-fallback", {
+            attempts: audioRecoveryAttemptsRef.current,
+            drift: audio.currentTime - video.currentTime,
+          });
+          audioProgressSampleRef.current = null;
+          fireRetrySourceRef.current("external-audio-stall");
+          return;
+        }
+      }
+    } else {
+      audioProgressSampleRef.current = null;
+    }
+
     const videoStarved = video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
     if (mediaBufferingRef.current && !video.paused && !videoStarved) {
       clearMediaBuffering();
@@ -1815,7 +1914,11 @@ export const Player: React.FC<PlayerProps> = ({
     const onCapabilitiesDrop = (event: unknown) => {
       logPlayerEventRef.current("dash-capabilities-dropped", { event });
       // A machine without AV1 or VP9 still has the other sets, so only the last one is a failure.
-      if (droppedLastAdaptationSet(event)) fireRetrySourceRef.current("dash:capabilities-dropped");
+      // Losing the last audio set while video remains is also a failure:
+      // dash.js would otherwise continue with picture only.
+      if (droppedLastAdaptationSet(event) || droppedLastAudioAdaptationSet(event)) {
+        fireRetrySourceRef.current("dash:capabilities-dropped");
+      }
     };
     const onStreamInitialized = () => {
       dashReadyRef.current = true;
@@ -1833,6 +1936,16 @@ export const Player: React.FC<PlayerProps> = ({
       });
       applyDashQualitySelectionRef.current();
       applyDashAudioSelectionRef.current();
+      // A manifest the machine cannot decode audio from must not play
+      // silently when the video is known to have an audio track.
+      if (
+        selectedAudioTrackRef.current &&
+        player.getTracksFor &&
+        player.getCurrentTrackFor &&
+        ((player.getTracksFor("audio") || []).length === 0 || !player.getCurrentTrackFor("audio"))
+      ) {
+        fireRetrySourceRef.current("dash:no-audio-track");
+      }
 
       const currentRep = player.getCurrentRepresentationForType("video");
       if (currentRep && currentRep.height) {
@@ -2094,6 +2207,7 @@ export const Player: React.FC<PlayerProps> = ({
       waitingSinceRef.current = null;
       stallCountRef.current = 0;
       videoProgressSampleRef.current = null;
+      audioProgressSampleRef.current = null;
       const snapshot = qualitySwitchSnapshotRef.current;
       logPlayerEvent("html-video-seeking", {
         snapshotFromTime: snapshot?.fromTime,
@@ -2168,6 +2282,7 @@ export const Player: React.FC<PlayerProps> = ({
 
     clearMediaBuffering();
     videoProgressSampleRef.current = null;
+      audioProgressSampleRef.current = null;
     postSwitchRealignPendingRef.current = true;
 
     if (targetTime > 0) {
