@@ -213,8 +213,9 @@ export function selectShortPlaybackSource(
     if (
       !forceDirect &&
       info.dashManifestUrl &&
-      mseSupports(adaptiveVideo.mimeType) &&
-      mseSupports(audioTrack.mimeType)
+      mseSupports(audioTrack.mimeType) &&
+      (mseSupports(adaptiveVideo.mimeType) ||
+        info.variants.some((variant) => variant.isVideoOnly && mseSupports(variant.mimeType)))
     ) {
       return {
         dashUrl: info.dashManifestUrl,

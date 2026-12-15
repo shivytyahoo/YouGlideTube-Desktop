@@ -2,7 +2,12 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SETTINGS } from "./settings/schema";
-import { PLAYBACK_METHOD_VALUES, orderSourceModesByMethod, useVideoStream } from "./useVideoStream";
+import {
+  PLAYBACK_METHOD_VALUES,
+  orderSourceModesByMethod,
+  orderSourceModesForStream,
+  useVideoStream,
+} from "./useVideoStream";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useDownloadsLibraryStore } from "../store/useDownloadsLibraryStore";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
@@ -439,6 +444,27 @@ describe("playback method preference", () => {
       expect(getStreamInfo).toHaveBeenCalledWith("method-video", false, "visionos");
       expect(getStreamInfo).toHaveBeenCalledTimes(1);
     } finally { await act(async () => root.unmount()); }
+  });
+
+  it("keeps DASH first when the selected codec is not MSE-supported but another adaptive codec is", () => {
+    // Regression: 1440p AV1 (571) with no AV1 in MSE fell back to direct,
+    // whose open-ended range fetch micro-stalled every fraction of a second
+    // with the separate audio element lagging behind the picture.
+    vi.stubGlobal("MediaSource", {
+      isTypeSupported: (mime: string) => mime.includes("vp9") || mime.includes("opus"),
+    });
+    const info = {
+      ...fullInfo,
+      resolvedClient: "VISIONOS",
+      variants: [
+        { id: "571", localUrl: "av1-1440", mimeType: 'video/webm; codecs="av01.0.12M.08"', qualityLabel: "1440p", height: 1440, isPlayable: true, isDefault: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive" },
+        { id: "308", localUrl: "vp9-1440", mimeType: 'video/webm; codecs="vp9"', qualityLabel: "1440p", height: 1440, isPlayable: true, isDefault: false, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive" },
+      ],
+      audioTracks: [
+        { id: "a", label: "Original", localUrl: "audio", mimeType: 'audio/webm; codecs="opus"', isDefault: true, available: true },
+      ],
+    };
+    expect(orderSourceModesForStream(info as never, "1440p", "Auto", "571")[0]).toBe("dash-native");
   });
 
   it("starts on direct when the winning client is fast and covers the preferred quality", async () => {

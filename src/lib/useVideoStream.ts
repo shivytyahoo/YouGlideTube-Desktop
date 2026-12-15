@@ -143,12 +143,13 @@ const browserSupportsDash = (info: StreamInfo, selectedVariant?: StreamVariant |
   ) {
     return false;
   }
-  // The representation playback will actually start on must be decodable.
-  // "Some other variant is supported" used to send an unsupported selected
-  // codec into MSE and only discover the problem after a stall.
-  if (selectedVariant?.isVideoOnly) {
-    return !!selectedVariant.mimeType && MediaSource.isTypeSupported(selectedVariant.mimeType);
-  }
+  // Any decodable adaptive representation is enough: when the selected
+  // codec is not MSE-supported (AV1 on some machines), the player switches
+  // to the nearest supported representation at the same height. Refusing
+  // DASH there sent playback back to the separate-element direct player,
+  // whose open-ended range fetch micro-stalls at high rungs — the constant
+  // waiting/canplay flicker with audio lagging behind the picture.
+  void selectedVariant;
   return info.variants.some(
     (variant) => !!variant.mimeType && MediaSource.isTypeSupported(variant.mimeType),
   );
