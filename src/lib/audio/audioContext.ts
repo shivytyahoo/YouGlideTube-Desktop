@@ -54,8 +54,20 @@ export function keepRunning(ctx: AudioContext, shouldRun: () => boolean): () => 
   ctx.addEventListener("statechange", recover);
   const devices = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
   devices?.addEventListener?.("devicechange", recover);
+  // A context suspended for lack of a user gesture (a pop-out window opens
+  // without one) only resumes inside a gesture handler; the first click or
+  // keypress in the window is that chance.
+  const gestureOptions = { capture: true } as const;
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointerdown", recover, gestureOptions);
+    window.addEventListener("keydown", recover, gestureOptions);
+  }
   return () => {
     ctx.removeEventListener("statechange", recover);
     devices?.removeEventListener?.("devicechange", recover);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerdown", recover, gestureOptions);
+      window.removeEventListener("keydown", recover, gestureOptions);
+    }
   };
 }

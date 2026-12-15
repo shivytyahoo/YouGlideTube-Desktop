@@ -6,10 +6,14 @@ import { logToBackend } from "./diagnostics";
 import { CURRENT_WINDOW_LABEL } from "./appWindow";
 import { SETTINGS } from "./settings/schema";
 import { readStreamInfoEntry } from "./streamResolution";
+import { extrapolatedPosition } from "./pipTakeover";
 import {
   PIP_EVENTS,
   closePipWindow,
   openPipWindow,
+  type PipHandbackPayload,
+  type PipReadyPayload,
+  type PipTakeoverAppliedPayload,
   type PipTakeoverPayload,
   type PipWarmupProgressPayload,
 } from "./api/pip";
@@ -19,27 +23,43 @@ export const PIP_RETURN_REQUEST_EVENT = "youglidetube:pip-return-requested";
 
 /**
  * How long this window keeps playing while the pop-out warms up. Long enough to
- * cover a cold webview on a slow machine; past it the swap happens anyway rather
- * than leaving two windows believing they own playback.
+ * cover a cold webview on a slow machine. Past it the handoff is abandoned and
+ * playback stays here: swapping into a pop-out that never started decoding is
+ * how the video ended up playing with no audio at all.
  */
 const HANDOFF_READY_TIMEOUT_MS = 10_000;
 
+/**
+ * How long the swap waits for the pop-out to confirm it is audible before this
+ * window stops anyway. The pop-out unmutes only after its takeover seek has
+ * settled, so this covers that seek plus the event round trip.
+ */
+const TAKEOVER_APPLIED_TIMEOUT_MS = 2_500;
+
 /** How often the main window tells a warming-up pop-out where playback has reached. */
-const WARMUP_PROGRESS_INTERVAL_MS = 1000;
+const WARMUP_PROGRESS_INTERVAL_MS = 250;
 
 type HandoffOutcome = "ready" | "timeout" | "aborted";
 
+interface PendingWait {
+  promise: Promise<HandoffOutcome>;
+  cancel: () => void;
+}
+
 /**
- * Waits for the pop-out to report that it is actually decoding. Also watches for
- * a handback, which is how a pop-out closed before it ever started announces
- * itself — that aborts the swap and leaves playback here.
+ * Waits for the pop-out to report that it is actually decoding this handoff.
+ * Also watches for a handback, which is how a pop-out closed before it ever
+ * started announces itself — that aborts the swap and leaves playback here.
+ * Registered before the window opens so a fast reused pop-out cannot answer
+ * before anyone is listening.
  */
-function waitForPopoutReady(): Promise<HandoffOutcome> {
-  return new Promise((resolve) => {
+function waitForPopoutReady(handoffId: string, videoId: string): PendingWait {
+  let finish: (outcome: HandoffOutcome) => void = () => {};
+  const promise = new Promise<HandoffOutcome>((resolve) => {
     let settled = false;
     const disposers: Array<() => void> = [];
 
-    const finish = (outcome: HandoffOutcome) => {
+    finish = (outcome: HandoffOutcome) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
@@ -58,10 +78,64 @@ function waitForPopoutReady(): Promise<HandoffOutcome> {
         .catch(() => finish("timeout"));
     };
 
-    track(listen(PIP_EVENTS.ready, () => finish("ready")));
-    track(listen(PIP_EVENTS.handback, () => finish("aborted")));
+    track(
+      listen<PipReadyPayload>(PIP_EVENTS.ready, ({ payload }) => {
+        if (payload?.handoffId === handoffId && payload.videoId === videoId) finish("ready");
+      }),
+    );
+    track(
+      listen<PipHandbackPayload>(PIP_EVENTS.handback, ({ payload }) => {
+        if (payload?.handoffId === handoffId) finish("aborted");
+      }),
+    );
+  });
+  return { promise, cancel: () => finish("aborted") };
+}
+
+/** Waits for the pop-out to confirm the takeover landed and it is audible. */
+function waitForTakeoverApplied(handoffId: string, videoId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const disposers: Array<() => void> = [];
+    const finish = (applied: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      for (const dispose of disposers) dispose();
+      resolve(applied);
+    };
+    const timer = window.setTimeout(() => finish(false), TAKEOVER_APPLIED_TIMEOUT_MS);
+    void listen<PipTakeoverAppliedPayload>(PIP_EVENTS.takeoverApplied, ({ payload }) => {
+      if (payload?.handoffId === handoffId && payload.videoId === videoId) finish(true);
+    })
+      .then((dispose) => {
+        if (settled) dispose();
+        else disposers.push(dispose);
+      })
+      .catch(() => finish(false));
   });
 }
+
+/** The live position of this window's playback, extrapolated from the last timeupdate sample. */
+function livePositionSeconds(): { positionSeconds: number; sampledAtMs: number } {
+  const store = usePlayerStore.getState();
+  const nowMs = Date.now();
+  return {
+    positionSeconds: extrapolatedPosition({
+      positionSeconds: store.currentTime,
+      sampledAtMs: store.currentTimeUpdatedAtMs,
+      nowMs,
+      playbackRate: store.playbackRate,
+      playing: store.isPlaying,
+    }),
+    sampledAtMs: nowMs,
+  };
+}
+
+const newHandoffId = (): string =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 /**
  * Moves playback from the main window into the pop-out player window.
@@ -71,8 +145,9 @@ function waitForPopoutReady(): Promise<HandoffOutcome> {
  * has to build its own. What it does not have to do is start from nothing: it
  * inherits this window's resolved stream and settings, warms up silently while
  * this window keeps playing, and only then does the swap, seeking to the exact
- * position playback reached. The audible gap is one in-buffer seek rather than a
- * reload.
+ * position playback reached. This window stops only once the pop-out confirms
+ * it is audible, so the swap has neither a silent gap nor double audio beyond
+ * one event round trip.
  *
  * Returns false when the pop-out could not be opened, so callers can fall back
  * to the in-app mini player rather than dropping playback.
@@ -81,6 +156,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
   const store = usePlayerStore.getState();
   const video = store.currentVideo;
   if (!video) return false;
+  if (store.isPipHandoffInProgress) return true;
 
   const hasQueue = store.queue.length > 0;
   const queue = hasQueue ? store.queue : [video];
@@ -90,23 +166,40 @@ export async function openPopoutPlayer(): Promise<boolean> {
   const cachedStream = readStreamInfoEntry(video.id);
   // A paused handoff has nothing to keep playing through, so it swaps at once.
   const silentUntilTakeover = store.isPlaying;
+  const handoffId = newHandoffId();
+  const readyWait = silentUntilTakeover ? waitForPopoutReady(handoffId, video.id) : null;
 
+  store.setPipHandoffInProgress(true);
   try {
     await openPipWindow({
+      handoffId,
       queue,
       currentIndex,
-      positionSeconds: store.currentTime,
+      positionSeconds: livePositionSeconds().positionSeconds,
       playing: store.isPlaying,
       alwaysOnTop,
       playbackRate: store.playbackRate,
       selectedQualityId: store.selectedQualityId,
-      settings: settingsValues as Record<string, string>,
+      volume: store.volume,
+      muted: store.muted,
+      volumeBoost: store.volumeBoost,
+      selectedAudioTrackId: store.selectedAudioTrackId,
+      // The persisted volume can lag a change made moments ago; the snapshot
+      // the pop-out hydrates from must carry the level actually playing.
+      settings: {
+        ...settingsValues,
+        [SETTINGS.PLAYER_VOLUME]: String(store.volume),
+        [SETTINGS.PLAYER_MUTED]: String(store.muted),
+        [SETTINGS.PLAYER_VOLUME_BOOST]: String(store.volumeBoost),
+      } as Record<string, string>,
       stream: cachedStream ? { info: cachedStream.info, resolvedAt: cachedStream.resolvedAt } : null,
       silentUntilTakeover,
     });
     // Only one pop-out exists; another window that had it loses it to this one.
     void emit(PIP_EVENTS.claimed, { source: CURRENT_WINDOW_LABEL }).catch(() => {});
   } catch (error) {
+    readyWait?.cancel();
+    store.setPipHandoffInProgress(false);
     void logToBackend("warn", "pop-out player window failed to open", {
       videoId: video.id,
       cause: String(error),
@@ -114,8 +207,9 @@ export async function openPopoutPlayer(): Promise<boolean> {
     return false;
   }
 
-  if (!silentUntilTakeover) {
+  if (!silentUntilTakeover || !readyWait) {
     usePlayerStore.getState().enterVideoWindowPip();
+    usePlayerStore.getState().setPipHandoffInProgress(false);
     return true;
   }
 
@@ -126,41 +220,79 @@ export async function openPopoutPlayer(): Promise<boolean> {
   const warmupTimer = window.setInterval(() => {
     const live = usePlayerStore.getState();
     if (!live.currentVideo || live.currentVideo.id !== video.id) return;
+    const { positionSeconds, sampledAtMs } = livePositionSeconds();
     void emit(PIP_EVENTS.warmupProgress, {
-      positionSeconds: live.currentTime,
+      handoffId,
+      videoId: video.id,
+      positionSeconds,
+      sampledAtMs,
       playing: live.isPlaying,
+      playbackRate: live.playbackRate,
+      volume: live.volume,
+      muted: live.muted,
+      volumeBoost: live.volumeBoost,
+      selectedAudioTrackId: live.selectedAudioTrackId,
     } satisfies PipWarmupProgressPayload).catch(() => {});
   }, WARMUP_PROGRESS_INTERVAL_MS);
 
   let outcome: HandoffOutcome;
   try {
-    outcome = await waitForPopoutReady();
+    outcome = await readyWait.promise;
   } finally {
     window.clearInterval(warmupTimer);
   }
+
+  const finishInProgress = () => usePlayerStore.getState().setPipHandoffInProgress(false);
+
   if (outcome === "aborted") {
     // The pop-out went away before it played anything; playback never left.
     void logToBackend("info", "pop-out handoff aborted before takeover", { videoId: video.id });
+    finishInProgress();
+    return true;
+  }
+
+  if (outcome === "timeout") {
+    // The pop-out never started decoding. Keep playing here and take the
+    // pop-out down rather than swapping into silence.
+    void logToBackend("warn", "pop-out handoff timed out; playback stays in the main window", {
+      videoId: video.id,
+    });
+    await dismissPopoutPlayer();
+    finishInProgress();
     return true;
   }
 
   const current = usePlayerStore.getState();
   // The video can have changed or stopped while the pop-out was warming up.
-  if (!current.currentVideo || current.currentVideo.id !== video.id) return true;
+  if (!current.currentVideo || current.currentVideo.id !== video.id) {
+    finishInProgress();
+    return true;
+  }
 
+  const appliedWait = waitForTakeoverApplied(handoffId, video.id);
+  const { positionSeconds, sampledAtMs } = livePositionSeconds();
   await emit(PIP_EVENTS.takeover, {
-    positionSeconds: current.currentTime,
+    handoffId,
+    videoId: video.id,
+    positionSeconds,
+    sampledAtMs,
+    playing: current.isPlaying,
     volume: current.volume,
     muted: current.muted,
+    volumeBoost: current.volumeBoost,
+    selectedQualityId: current.selectedQualityId,
+    selectedAudioTrackId: current.selectedAudioTrackId,
     playbackRate: current.playbackRate,
   } satisfies PipTakeoverPayload).catch(() => {});
 
-  usePlayerStore.getState().enterVideoWindowPip();
-  if (outcome === "timeout") {
-    void logToBackend("warn", "pop-out handoff swapped without a ready signal", {
+  const applied = await appliedWait;
+  if (!applied) {
+    void logToBackend("warn", "pop-out takeover was not confirmed; swapping anyway", {
       videoId: video.id,
     });
   }
+  usePlayerStore.getState().enterVideoWindowPip();
+  finishInProgress();
   return true;
 }
 

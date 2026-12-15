@@ -32,9 +32,16 @@ const SCREEN_MARGIN: f64 = 24.0;
 fn default_playback_rate() -> f64 {
     1.0
 }
+
+fn default_volume() -> f64 {
+    1.0
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PipSession {
+    /// Identifies this handoff so stale events from an earlier one are ignored.
+    #[serde(default)]
+    pub handoff_id: String,
     pub queue: Vec<serde_json::Value>,
     pub current_index: usize,
     pub position_seconds: f64,
@@ -53,6 +60,16 @@ pub struct PipSession {
     pub playback_rate: f64,
     #[serde(default)]
     pub selected_quality_id: Option<String>,
+    /// Volume, mute, boost and the chosen audio track exactly as the main
+    /// window had them; persisted settings can lag a recent change.
+    #[serde(default = "default_volume")]
+    pub volume: f64,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "default_playback_rate")]
+    pub volume_boost: f64,
+    #[serde(default)]
+    pub selected_audio_track_id: Option<String>,
     /// The app window the video came from, which gets it back. Set here from
     /// the calling window, never taken from the frontend.
     #[serde(default)]

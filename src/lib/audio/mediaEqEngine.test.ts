@@ -16,9 +16,10 @@ class FakeNode {
   disconnect = vi.fn();
 }
 let probeSignal = 0.2;
+let contextState: AudioContextState = "running";
 const contexts: FakeContext[] = [];
 class FakeContext extends EventTarget {
-  state: AudioContextState = "running";
+  state: AudioContextState = contextState;
   currentTime = 0;
   sampleRate = 48_000;
   baseLatency = 0.005;
@@ -94,6 +95,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   contexts.length = 0;
   probeSignal = 0.2;
+  contextState = "running";
   vi.stubGlobal("AudioContext", FakeContext);
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:tone", revokeObjectURL: () => {} }));
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
@@ -164,6 +166,16 @@ describe("MediaEqEngine", () => {
     video.dispatchEvent(new Event("play"));
     await settle();
     expect(contexts[0]!.sources).toContain(video);
+  });
+
+  it("never routes into a suspended context, which would silence the element", async () => {
+    contextState = "suspended";
+    const { engine } = await freshEngine();
+    const video = media<HTMLVideoElement>("video");
+    engine.setElements([video, null]);
+    engine.setEq(rock, true);
+    await settle();
+    expect(contexts[0]!.sources).not.toContain(video);
   });
 
   it("never routes an element fetched without CORS, which would play silent", async () => {

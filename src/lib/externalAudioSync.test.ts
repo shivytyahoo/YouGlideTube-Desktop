@@ -24,6 +24,17 @@ describe("decideExternalAudioSync", () => {
     expect(decide({ drift: -0.4 })).toBe("steady");
   });
 
+  it("resumes a paused audio element instead of leaving the video silent", () => {
+    // A rejected play() in a fresh pop-out window pauses the element inside
+    // tolerance; calling that "steady" silenced the whole video.
+    expect(decide({ audioPaused: true })).toBe("resume");
+    expect(decide({ audioPaused: true, drift: 0.4 })).toBe("resume");
+    expect(decide({ audioPaused: true, drift: -3 })).toBe("realign");
+    expect(decide({ audioPaused: true, drift: 3 })).toBe("realign");
+    expect(decide({ audioPaused: true, drift: 3, videoStarved: true })).toBe("hold");
+    expect(decide({ audioPaused: true, drift: -3, audioReadyState: 1 })).toBe("resume");
+  });
+
   it("holds instead of rewinding when the video has stopped advancing", () => {
     // The runaway this replaced: audio ahead -> rewind -> video still stuck ->
     // rewind again, replaying the same seconds of audio forever.

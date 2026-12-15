@@ -121,12 +121,19 @@ export interface PlayerState {
   /** The chapter looping until the viewer turns it off; null when no chapter loops. */
   loopChapter: LoopChapter | null;
   currentTime: number;
+  /** Wall-clock time of the last `currentTime` write, so a handoff can extrapolate the live position instead of using a stale timeupdate value. */
+  currentTimeUpdatedAtMs: number;
   duration: number;
   videoPlayerMode: VideoPlayerMode;
   videoPipIntent: VideoPipIntent | null;
   /** The quality the viewer picked for the video playing ("auto" or a variant id). Mirrored from the stream resolver so a pop-out handoff can resume at the same quality instead of re-picking from the preferred-quality setting. */
   selectedQualityId: string | null;
   setSelectedQualityId: (id: string | null) => void;
+  /** The audio track chosen for the current video, mirrored here so a pop-out handoff can carry it. */
+  selectedAudioTrackId: string | null;
+  /** The video `selectedAudioTrackId` was chosen for; a different video re-picks from the preferred language. */
+  selectedAudioTrackVideoId: string | null;
+  setSelectedAudioTrackId: (id: string | null, videoId?: string | null) => void;
   isVideoFullscreen: boolean;
   /** Playback handed over by the other window, consumed by whichever player
    * mounts next so a handoff resumes exactly where — and how — it left off.
@@ -136,6 +143,10 @@ export interface PlayerState {
    * playing out loud — the pop-out warming up behind a handoff. It silences the
    * media element without touching the user's mute or volume. */
   isHandoffSilent: boolean;
+  /** True while this window is handing playback to the pop-out; background-play-off must not pause mid-swap. */
+  isPipHandoffInProgress: boolean;
+  /** The video whose handed-over playback rate the start-speed policy must not overwrite. */
+  pipHandoffRateVideoId: string | null;
   watchPageCache: WatchPageCache | null;
   autoplayCandidates: VideoSummary[];
   /** The video the media element has actually begun rendering. Work that is not
@@ -202,6 +213,8 @@ export interface PlayerState {
   expandVideoPlayer: () => void;
   setPipHandoff: (videoId: string, positionSeconds: number, playing: boolean) => void;
   setHandoffSilent: (isHandoffSilent: boolean) => void;
+  setPipHandoffInProgress: (inProgress: boolean) => void;
+  consumePipHandoffRate: (videoId: string) => boolean;
   consumePipHandoff: (videoId: string) => { positionSeconds: number; playing: boolean } | null;
   /** Mirrors playback owned by the other window without taking it over. */
   applyPipRemoteState: (patch: {
@@ -294,13 +307,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   manualQueueIds: new Set<string>(),
   loopChapter: null,
   currentTime: 0,
+  currentTimeUpdatedAtMs: 0,
   duration: 0,
   videoPlayerMode: "watch",
   videoPipIntent: null,
   selectedQualityId: null,
+  selectedAudioTrackId: null,
+  selectedAudioTrackVideoId: null,
   isVideoFullscreen: false,
   pipHandoff: null,
   isHandoffSilent: false,
+  isPipHandoffInProgress: false,
+  pipHandoffRateVideoId: null,
   watchPageCache: null,
   autoplayCandidates: [],
   playbackStartedVideoId: null,
@@ -745,6 +763,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     isVideoFullscreen: false,
     pipHandoff: null,
     isHandoffSilent: false,
+    isPipHandoffInProgress: false,
+    pipHandoffRateVideoId: null,
+    selectedAudioTrackId: null,
+    selectedAudioTrackVideoId: null,
+    currentTimeUpdatedAtMs: 0,
     watchPageCache: null,
     autoplayCandidates: [],
     loopChapter: null,
@@ -758,7 +781,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     isLiveChatOpen: true,
   }),
   
-  setCurrentTime: (currentTime) => set({ currentTime }),
+  setCurrentTime: (currentTime) => set({ currentTime, currentTimeUpdatedAtMs: Date.now() }),
   setDuration: (duration) => set({ duration }),
   markPlaybackStarted: (videoId) => {
     if (get().playbackStartedVideoId === videoId) return;
@@ -771,19 +794,40 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   enterVideoWindowPip: () => {
     if (!get().currentVideo) return;
-    set({ videoPlayerMode: "window", videoPipIntent: "manual", isVideoFullscreen: false });
+    // This window stops decoding here; a later handback must prove playback
+    // started again before the pop-out is told it can close.
+    set({
+      videoPlayerMode: "window",
+      videoPipIntent: "manual",
+      isVideoFullscreen: false,
+      playbackStartedVideoId: null,
+    });
   },
   expandVideoPlayer: () => {
     if (!get().currentVideo) return;
     set({ videoPlayerMode: "watch", videoPipIntent: null });
   },
   setSelectedQualityId: (selectedQualityId) => set({ selectedQualityId }),
+  setSelectedAudioTrackId: (selectedAudioTrackId, videoId) =>
+    set({
+      selectedAudioTrackId,
+      selectedAudioTrackVideoId: videoId === undefined ? get().currentVideo?.id ?? null : videoId,
+    }),
   setPipHandoff: (videoId, positionSeconds, playing) => {
     const safePosition =
       Number.isFinite(positionSeconds) && positionSeconds > 0 ? positionSeconds : 0;
-    set({ pipHandoff: { videoId, positionSeconds: safePosition, playing } });
+    set({
+      pipHandoff: { videoId, positionSeconds: safePosition, playing },
+      pipHandoffRateVideoId: videoId,
+    });
   },
   setHandoffSilent: (isHandoffSilent) => set({ isHandoffSilent }),
+  setPipHandoffInProgress: (isPipHandoffInProgress) => set({ isPipHandoffInProgress }),
+  consumePipHandoffRate: (videoId) => {
+    if (get().pipHandoffRateVideoId !== videoId) return false;
+    set({ pipHandoffRateVideoId: null });
+    return true;
+  },
   consumePipHandoff: (videoId) => {
     const handoff = get().pipHandoff;
     if (!handoff || handoff.videoId !== videoId) return null;
@@ -814,7 +858,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       patch.currentTime = 0;
     }
 
-    if (currentTime !== undefined) patch.currentTime = currentTime;
+    if (currentTime !== undefined) {
+      patch.currentTime = currentTime;
+      patch.currentTimeUpdatedAtMs = Date.now();
+    }
     if (duration !== undefined && duration > 0) patch.duration = duration;
     if (isPlaying !== undefined) patch.isPlaying = isPlaying;
 

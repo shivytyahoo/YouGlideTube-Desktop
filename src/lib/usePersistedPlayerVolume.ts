@@ -7,6 +7,13 @@ import { usePlayerStore } from "../store/usePlayerStore";
 const PERSIST_DEBOUNCE_MS = 300;
 
 /**
+ * Hydration happens once per window, not once per Player mount: the player
+ * remounts when playback returns from the pop-out, and re-reading the
+ * persisted level there overwrote the volume the pop-out handed back.
+ */
+let volumeHydratedInWindow = false;
+
+/**
  * Keeps the player volume and mute in SQLite so they survive a restart, and so
  * the pop-out window — a second webview with its own store — opens at the level
  * the main window was playing at rather than at the store default.
@@ -16,10 +23,11 @@ export function usePersistedPlayerVolume(): void {
   const volume = usePlayerStore((state) => state.volume);
   const muted = usePlayerStore((state) => state.muted);
   const volumeBoost = usePlayerStore((state) => state.volumeBoost);
-  const hydratedRef = useRef(false);
+  const hydratedRef = useRef(volumeHydratedInWindow);
 
   useEffect(() => {
-    if (hydratedRef.current || !settingsLoaded) return;
+    if (volumeHydratedInWindow || !settingsLoaded) return;
+    volumeHydratedInWindow = true;
     hydratedRef.current = true;
     const storedVolume = Number(getSettingValue(SETTINGS.PLAYER_VOLUME));
     const store = usePlayerStore.getState();

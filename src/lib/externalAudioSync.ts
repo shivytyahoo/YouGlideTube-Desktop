@@ -15,7 +15,11 @@
  * 1. Never realign more often than the element can act on. A correction is only
  *    allowed once per {@link AUDIO_RESYNC_MIN_INTERVAL_MS} window and only when
  *    the element is not already seeking and has data.
- * 2. Never rewind audio that has run ahead of a video whose own clock has
+ * 2. A paused audio element under a playing video is never "steady": a
+ *    rejected `play()` (autoplay policy in a fresh pop-out window, a seek
+ *    that interrupted it) leaves the video hard-muted with nothing retrying,
+ *    which is silent playback. Resume it, realigning first when it drifted.
+ * 3. Never rewind audio that has run ahead of a video whose own clock has
  *    stopped advancing. Rewinding restarts the audio and leaves the video just
  *    as stuck, so the next tick rewinds it again. Hold the audio instead and let
  *    the video close the gap; playback resumes on its own once it does. Audio
@@ -62,6 +66,8 @@ export interface ExternalAudioSyncInput {
   audioSeeking: boolean;
   audioReadyState: number;
   msSinceLastRealign: number;
+  /** The audio element is paused while playback is wanted and the video is running. */
+  audioPaused?: boolean;
 }
 
 export function decideExternalAudioSync({
@@ -72,10 +78,20 @@ export function decideExternalAudioSync({
   audioSeeking,
   audioReadyState,
   msSinceLastRealign,
+  audioPaused = false,
 }: ExternalAudioSyncInput): ExternalAudioAction {
   if (held) {
     if (videoStarved) return "wait";
     return drift <= AUDIO_HOLD_RELEASE_DRIFT_SECONDS ? "resume" : "wait";
+  }
+  if (audioPaused) {
+    // Silence under a playing video: restart the element. Inside tolerance a
+    // plain resume is enough; drifted audio realigns onto the video clock,
+    // unless it ran ahead of a starved video, where holding is still right.
+    if (Math.abs(drift) <= AUDIO_DRIFT_TOLERANCE_SECONDS) return "resume";
+    if (drift > 0 && (!videoAdvancing || videoStarved)) return "hold";
+    if (audioSeeking || audioReadyState < HAVE_CURRENT_DATA) return "resume";
+    return "realign";
   }
   if (Math.abs(drift) <= AUDIO_DRIFT_TOLERANCE_SECONDS) return "steady";
   if (drift > 0 && (!videoAdvancing || videoStarved)) return "hold";

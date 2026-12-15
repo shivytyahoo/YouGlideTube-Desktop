@@ -49,6 +49,7 @@ export function usePlaybackStartSpeed(
   category: string | null | undefined,
 ) {
   const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
+  const currentVideoId = usePlayerStore((s) => s.currentVideo?.id ?? null);
   const channelId = usePlayerStore((s) => s.currentVideo?.channelId ?? null);
   const isMusic = usePlayerStore((s) => (s.currentVideo ? isMusicPlayback(s.currentVideo, category) : false));
   const perChannel = useAppSettingsStore((s) => s.values[SETTINGS.SPEED_PER_CHANNEL] === "true");
@@ -63,13 +64,23 @@ export function usePlaybackStartSpeed(
     if (!mediaIdentity) return;
     const applied = appliedRef.current;
     if (applied?.identity !== mediaIdentity) {
-      appliedRef.current = { identity: mediaIdentity, hadOverride: override !== null, picked: false };
-      setPlaybackRate(override ?? defaultRate);
+      // A rate handed over from the other window is the viewer's current
+      // speed, not a default to reset: resetting it made the pop-out drift
+      // from the main window for the whole warm-up, then jump at the swap.
+      const handedOver =
+        currentVideoId !== null &&
+        usePlayerStore.getState().consumePipHandoffRate(currentVideoId);
+      appliedRef.current = {
+        identity: mediaIdentity,
+        hadOverride: override !== null,
+        picked: handedOver,
+      };
+      if (!handedOver) setPlaybackRate(override ?? defaultRate);
     } else if (override !== null && !applied.hadOverride && !applied.picked) {
       applied.hadOverride = true;
       setPlaybackRate(override);
     }
-  }, [defaultRate, mediaIdentity, override, setPlaybackRate]);
+  }, [currentVideoId, defaultRate, mediaIdentity, override, setPlaybackRate]);
 
   return useCallback(
     (rate: PlaybackRate) => {

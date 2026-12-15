@@ -25,6 +25,8 @@ export function startWindowDrag(): Promise<void> {
  * the queue travels with the handoff and each side hydrates its own store.
  */
 export interface PipSession {
+  /** Identifies this handoff; events from an earlier one are ignored. */
+  handoffId: string;
   queue: VideoSummary[];
   currentIndex: number;
   positionSeconds: number;
@@ -34,6 +36,12 @@ export interface PipSession {
   playbackRate: number;
   /** The viewer's chosen quality ("auto" or a variant id), so the pop-out resumes at the same quality instead of re-picking from the preferred-quality setting. */
   selectedQualityId: string | null;
+  /** Volume, mute and boost exactly as the main window had them; persisted settings can lag a recent change. */
+  volume: number;
+  muted: boolean;
+  volumeBoost: number;
+  /** The audio track chosen in the main window, so an alternate language survives the swap. */
+  selectedAudioTrackId: string | null;
   /** Settings the main window already read from SQLite. Carried so the pop-out
    * can pick a quality and buffer profile without one round trip per setting. */
   settings: Record<string, string>;
@@ -62,6 +70,7 @@ export interface PipVideoChangedPayload {
 
 /** Pop-out → main: playback is coming back, at this position. */
 export interface PipHandbackPayload {
+  handoffId: string;
   videoId: string;
   positionSeconds: number;
   playing: boolean;
@@ -74,21 +83,57 @@ export interface PipHandbackPayload {
   /** Playback speed and chosen quality the pop-out was playing at. */
   playbackRate: number;
   selectedQualityId: string | null;
+  volumeBoost: number;
+  selectedAudioTrackId: string | null;
+}
+
+/** Pop-out → main: decoding (video and audio) has started, the swap can happen now. */
+export interface PipReadyPayload {
+  handoffId: string;
+  videoId: string;
 }
 
 /** Main → pop-out: stop shadowing, this is the exact position to continue from. */
 export interface PipTakeoverPayload {
+  handoffId: string;
+  videoId: string;
   positionSeconds: number;
+  /** When `positionSeconds` was sampled, so the pop-out can extrapolate to the live position. */
+  sampledAtMs: number;
+  playing: boolean;
   volume: number;
   muted: boolean;
+  volumeBoost: number;
+  selectedQualityId: string | null;
+  selectedAudioTrackId: string | null;
   /** Playback speed at the swap, in case it changed while the pop-out warmed up. */
   playbackRate: number;
 }
 
+/** Pop-out → main: the takeover seek settled and this window is audible now. */
+export interface PipTakeoverAppliedPayload {
+  handoffId: string;
+  videoId: string;
+}
+
 /** Main → pop-out while it warms up: where playback has actually reached, so the pop-out can shadow the live position silently instead of discovering the gap only at the swap. */
 export interface PipWarmupProgressPayload {
+  handoffId: string;
+  videoId: string;
   positionSeconds: number;
+  sampledAtMs: number;
   playing: boolean;
+  playbackRate: number;
+  volume: number;
+  muted: boolean;
+  volumeBoost: number;
+  selectedAudioTrackId: string | null;
+}
+
+/** Main → pop-out: playback is running here again, the pop-out can close. */
+export interface PipHandbackAppliedPayload {
+  handoffId: string;
+  videoId: string;
 }
 
 export const PIP_EVENTS = {
@@ -100,6 +145,10 @@ export const PIP_EVENTS = {
   /** Pop-out → main: decoding has started, the swap can happen now. */
   ready: "youglidetube:pip-ready",
   takeover: "youglidetube:pip-takeover",
+  /** Pop-out → main: takeover applied and audible; the main window can stop. */
+  takeoverApplied: "youglidetube:pip-takeover-applied",
+  /** Main → pop-out: handback applied and playing; the pop-out can close. */
+  handbackApplied: "youglidetube:pip-handback-applied",
   /** Main → pop-out: live position while the pop-out warms up. */
   warmupProgress: "youglidetube:pip-warmup-progress",
   /** App window → other app windows: this one now owns the pop-out. */

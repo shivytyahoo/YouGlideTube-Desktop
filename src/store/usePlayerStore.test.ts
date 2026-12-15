@@ -254,6 +254,23 @@ describe("pop-out mini player handoff", () => {
     expect(usePlayerStore.getState().isHandoffSilent).toBe(false);
   });
 
+  it("keeps the handed-over rate marked until the start-speed policy consumes it", () => {
+    usePlayerStore.getState().setQueue([video("rate")], 0);
+    usePlayerStore.getState().setPipHandoff("rate", 90, true);
+
+    expect(usePlayerStore.getState().consumePipHandoffRate("other")).toBe(false);
+    expect(usePlayerStore.getState().consumePipHandoffRate("rate")).toBe(true);
+    expect(usePlayerStore.getState().consumePipHandoffRate("rate")).toBe(false);
+  });
+
+  it("remembers which video the chosen audio track belongs to", () => {
+    usePlayerStore.getState().setQueue([video("tracked")], 0);
+    usePlayerStore.getState().setSelectedAudioTrackId("es.1-140", "tracked");
+
+    expect(usePlayerStore.getState().selectedAudioTrackId).toBe("es.1-140");
+    expect(usePlayerStore.getState().selectedAudioTrackVideoId).toBe("tracked");
+  });
+
   it("clears the pending handoff when playback is dismissed", () => {
     usePlayerStore.getState().setQueue([video("dismissed")], 0);
     usePlayerStore.getState().setPipHandoff("dismissed", 90, true);

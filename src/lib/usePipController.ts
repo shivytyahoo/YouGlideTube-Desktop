@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -9,6 +9,7 @@ import { SETTINGS } from "./settings/schema";
 import { primeStreamInfo } from "./streamResolution";
 import {
   PIP_EVENTS,
+  type PipHandbackAppliedPayload,
   type PipHandbackPayload,
   type PipProgressPayload,
   type PipVideoChangedPayload,
@@ -19,6 +20,9 @@ import { CURRENT_WINDOW_LABEL } from "./appWindow";
 
 /** Long enough for a minimize to settle before the window state is read. */
 const MINIMIZE_DEBOUNCE_MS = 150;
+
+/** Longest the pop-out is kept playing while this window's player restarts. */
+const HANDBACK_START_TIMEOUT_MS = 3000;
 
 /**
  * The main window's half of the pop-out player handoff: it mirrors what the
@@ -99,10 +103,16 @@ export function usePipController() {
         store.setCurrentTime(payload.positionSeconds);
         if (Number.isFinite(payload.volume)) store.setVolume(payload.volume);
         store.setMuted(payload.muted);
+        if (Number.isFinite(payload.volumeBoost)) store.setVolumeBoost(payload.volumeBoost);
         if (Number.isFinite(payload.playbackRate)) store.setPlaybackRate(payload.playbackRate);
         if (payload.selectedQualityId !== undefined) {
           store.setSelectedQualityId(payload.selectedQualityId);
         }
+        store.setSelectedAudioTrackId(payload.selectedAudioTrackId ?? null, video.id);
+        // The pop-out keeps playing until this window is actually running;
+        // stay silent until then so the return has no double audio, and no
+        // gap either — the pop-out closes only on the applied signal below.
+        store.setHandoffSilent(true);
         // The pop-out already resolved this video: prime this window's cache
         // before the player remounts, so its resolve is a cache hit instead of
         // another walk of the client ladder while the screen sits black.
@@ -111,6 +121,30 @@ export function usePipController() {
         }
         store.expandVideoPlayer();
         if (payload.expand) navigateRef.current(`/watch/${video.id}`);
+
+        const confirmHandback = () => {
+          usePlayerStore.getState().setHandoffSilent(false);
+          void emit(PIP_EVENTS.handbackApplied, {
+            handoffId: payload.handoffId,
+            videoId: video.id,
+          } satisfies PipHandbackAppliedPayload).catch(() => {});
+        };
+        if (!payload.playing || usePlayerStore.getState().playbackStartedVideoId === video.id) {
+          confirmHandback();
+          return;
+        }
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          unsubscribe();
+          confirmHandback();
+        };
+        const timer = window.setTimeout(settle, HANDBACK_START_TIMEOUT_MS);
+        const unsubscribe = usePlayerStore.subscribe((state) => {
+          if (state.playbackStartedVideoId === video.id) settle();
+        });
       }),
     ];
 

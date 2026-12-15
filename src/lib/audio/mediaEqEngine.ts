@@ -103,6 +103,10 @@ export class MediaEqEngine {
     this.routing = true;
     try {
       if ((await checkRouting(ctx)) !== true || !this.engaged) return;
+      // Routing into a suspended context silences the element outright; an
+      // unrouted element at least plays. The next play event retries.
+      await resumeWithin(ctx);
+      if (ctx.state !== "running" || !this.engaged) return;
       if (!this.chain) {
         this.chain = new EqChain(ctx);
         this.chain.output.connect(ctx.destination);

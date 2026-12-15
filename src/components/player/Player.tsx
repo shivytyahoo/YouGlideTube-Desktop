@@ -101,6 +101,8 @@ import {
   selectPreferredCaptionId,
 } from "../../lib/settings/playerRuntime";
 import { hlsAudioChoice } from "../../lib/hlsAudioTrack";
+import { chooseDashAudioTrack } from "../../lib/dashAudioTrack";
+import { applyMediaMuteState } from "../../lib/mediaMute";
 import { setSettingValue, useAppSettingsStore } from "../../store/useAppSettingsStore";
 import {
   clearLiveTiming,
@@ -389,6 +391,7 @@ export const Player: React.FC<PlayerProps> = ({
   // that matters when the new source finally reaches canplay.
   const postSwitchRealignPendingRef = useRef(false);
   const audioRecoveryAttemptsRef = useRef(0);
+  const lastAudioPlayAttemptAtRef = useRef(0);
   const attachedAudioIdentityRef = useRef<string | null>(null);
   const videoProgressSampleRef = useRef<{ time: number; at: number } | null>(null);
 
@@ -535,7 +538,8 @@ export const Player: React.FC<PlayerProps> = ({
   }, []);
   const [bufferedPct, setBufferedPct] = useState(0);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string>("off");
-  const [selectedAudioTrackId, setSelectedAudioTrackId] = useState<string | null>(null);
+  const selectedAudioTrackId = usePlayerStore((state) => state.selectedAudioTrackId);
+  const setSelectedAudioTrackId = usePlayerStore((state) => state.setSelectedAudioTrackId);
   const [hasStartedPlayback, setHasStartedPlayback] = useState(false);
   const [isSourceSwitching, setIsSourceSwitching] = useState(false);
   const { feedback: seekFeedback, show: showSeekFeedback } = useSeekFeedback();
@@ -894,23 +898,7 @@ export const Player: React.FC<PlayerProps> = ({
     const dashAudioTracks = player.getTracksFor("audio") || [];
     if (dashAudioTracks.length === 0) return;
 
-    const normalizedSelectedId = (selectedAudioTrack?.id || "").toLowerCase();
-    const normalizedSelectedLang = (selectedAudioTrack?.languageCode || "").toLowerCase();
-    const normalizedSelectedLabel = (selectedAudioTrack?.label || "").toLowerCase();
-
-    const trackLabel = (track: DashTrackInfo) =>
-      (track.labels || [])
-        .map((label) => label.text || "")
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-    const targetTrack = selectedAudioTrack
-      ? dashAudioTracks.find((track) => String(track.id || "").toLowerCase().includes(normalizedSelectedId))
-        || dashAudioTracks.find((track) => normalizedSelectedLang && String(track.lang || "").toLowerCase() === normalizedSelectedLang)
-        || dashAudioTracks.find((track) => normalizedSelectedLabel && trackLabel(track).includes(normalizedSelectedLabel))
-      : dashAudioTracks.find((track) => (track.roles || []).some((role) => role.value === "main"))
-        || dashAudioTracks[0];
+    const targetTrack = chooseDashAudioTrack(dashAudioTracks, selectedAudioTrack);
 
     if (!targetTrack) return;
 
@@ -1006,9 +994,27 @@ export const Player: React.FC<PlayerProps> = ({
     setSelectedCaptionId(preferredCaptionId ?? "off");
   }, [captions, preferredSubtitleLanguage, subtitlesEnabled]);
 
+  const lastPreferredAudioLanguageRef = useRef(preferredAudioLanguage);
   useEffect(() => {
-    setSelectedAudioTrackId(selectPreferredAudioTrackId(audioTracks, preferredAudioLanguage ?? "original"));
-  }, [audioTracks, preferredAudioLanguage]);
+    const preferredChanged = lastPreferredAudioLanguageRef.current !== preferredAudioLanguage;
+    lastPreferredAudioLanguageRef.current = preferredAudioLanguage;
+    // A track picked for this video — including one handed over from the
+    // other window — wins over the preferred-language pick; only a new
+    // video, or changing the preferred language itself, re-picks.
+    const store = usePlayerStore.getState();
+    if (
+      !preferredChanged &&
+      currentVideoId &&
+      store.selectedAudioTrackVideoId === currentVideoId
+    ) {
+      return;
+    }
+    if (audioTracks.length === 0) return;
+    setSelectedAudioTrackId(
+      selectPreferredAudioTrackId(audioTracks, preferredAudioLanguage ?? "original"),
+      currentVideoId ?? null,
+    );
+  }, [audioTracks, currentVideoId, preferredAudioLanguage, setSelectedAudioTrackId]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -1346,14 +1352,29 @@ export const Player: React.FC<PlayerProps> = ({
   }, [mediaIdentity]);
 
   // Background play off: hiding or minimising the window pauses playback,
-  // unless picture-in-picture is showing the video.
+  // unless picture-in-picture is showing the video. The pause is deferred
+  // briefly so a minimise that is handing playback to the pop-out is not
+  // paused out from under the handoff before it starts.
   useEffect(() => {
     if (backgroundPlayEnabled || isPipMode) return;
+    let timer: number | null = null;
     const onVisibility = () => {
-      if (document.hidden) setPlaybackDesired(false);
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      if (!document.hidden) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        const store = usePlayerStore.getState();
+        if (!document.hidden || store.isPipHandoffInProgress) return;
+        if (store.videoPlayerMode === "window" || store.videoPlayerMode === "pip") return;
+        setPlaybackDesired(false);
+      }, 600);
     };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [backgroundPlayEnabled, isPipMode, setPlaybackDesired]);
 
   const toggleCaptions = useCallback(() => {
@@ -1508,7 +1529,13 @@ export const Player: React.FC<PlayerProps> = ({
   );
 
   const resumeExternalAudioPlayback = useCallback((audio: HTMLAudioElement, video: HTMLVideoElement) => {
-    if (!desiredPlayingRef.current || video.paused || video.ended) return;
+    if (!desiredPlayingRef.current || video.paused || video.ended || audio.ended) return;
+    if (!audio.paused) return;
+    // The sync loop retries a paused element every tick; a play() the
+    // autoplay policy keeps rejecting must not become a promise storm.
+    const now = performance.now();
+    if (now - lastAudioPlayAttemptAtRef.current < 1000) return;
+    lastAudioPlayAttemptAtRef.current = now;
     void audio.play().catch(() => {});
   }, []);
 
@@ -1562,6 +1589,8 @@ export const Player: React.FC<PlayerProps> = ({
       audioSeeking: audio.seeking,
       audioReadyState: audio.readyState,
       msSinceLastRealign: performance.now() - lastAudioResyncAtRef.current,
+      audioPaused:
+        audio.paused && desiredPlayingRef.current && !video.paused && !video.ended && !audio.ended,
     });
 
     switch (action) {
@@ -2218,8 +2247,9 @@ export const Player: React.FC<PlayerProps> = ({
 
     audio.playbackRate = playbackRate;
     audio.preservesPitch = true;
-    audio.volume = muted ? 0 : outputVolume;
-    audio.muted = muted || volume === 0;
+    // Volume/muted are written only by the effective-mute effect below:
+    // writing them here from the viewer's mute alone unmuted a warming-up
+    // pop-out and broke SponsorBlock mute whenever this effect re-ran.
 
     const audioIdentity = `${mediaIdentity}|${selectedAudioTrack?.localUrl ?? ""}`;
     if (attachedAudioIdentityRef.current !== audioIdentity) {
@@ -2241,26 +2271,28 @@ export const Player: React.FC<PlayerProps> = ({
     isPlaying,
     isSourceSwitching,
     mediaIdentity,
+    playbackRate,
+    selectedAudioTrack?.localUrl,
+    usesExternalAudio,
+  ]);
+
+  useEffect(() => {
+    applyMediaMuteState(videoRef.current, audioRef.current, {
+      usesExternalAudio,
+      effectiveMuted: muted || sbMuted || isHandoffSilent,
+      outputVolume,
+      volume,
+    });
+  }, [
+    isHandoffSilent,
+    mediaIdentity,
     muted,
     outputVolume,
-    playbackRate,
+    sbMuted,
     selectedAudioTrack?.localUrl,
     usesExternalAudio,
     volume,
   ]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    const audio = audioRef.current;
-    if (!video) return;
-    const effectiveMuted = muted || sbMuted || isHandoffSilent;
-    video.volume = usesExternalAudio ? 0 : (effectiveMuted ? 0 : outputVolume);
-    video.muted = usesExternalAudio || effectiveMuted || volume === 0;
-    if (audio) {
-      audio.volume = effectiveMuted ? 0 : outputVolume;
-      audio.muted = effectiveMuted || volume === 0;
-    }
-  }, [isHandoffSilent, muted, outputVolume, sbMuted, usesExternalAudio, volume]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -2656,6 +2688,11 @@ export const Player: React.FC<PlayerProps> = ({
         onProgress={updateBuffered}
         onTimeUpdate={handleTimeUpdate}
         onPlaying={() => {
+          // With a separate audio element, "playing" must mean the audio is
+          // running too — a pop-out ready signal sent on video alone swapped
+          // into silence while its audio was still starting.
+          const audio = audioRef.current;
+          if (usesExternalAudio && (!audio || audio.paused || audio.readyState < 3)) return;
           const activeVideoId = usePlayerStore.getState().currentVideo?.id;
           if (activeVideoId) usePlayerStore.getState().markPlaybackStarted(activeVideoId);
         }}
@@ -2736,6 +2773,12 @@ export const Player: React.FC<PlayerProps> = ({
           src={selectedAudioTrack.localUrl}
           preload="auto"
           onLoadedMetadata={handleAudioLoadedMetadata}
+          onPlaying={() => {
+            const video = videoRef.current;
+            if (!video || video.paused) return;
+            const activeVideoId = usePlayerStore.getState().currentVideo?.id;
+            if (activeVideoId) usePlayerStore.getState().markPlaybackStarted(activeVideoId);
+          }}
           onError={handleAudioError}
           className="hidden"
         />
