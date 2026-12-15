@@ -52,7 +52,7 @@ _youglidetube_product() {
 
 # Installs the data tree of a YouGlideTube .deb into $pkgdir.
 _youglidetube_install() {
-  local data=$1 product resdir desktop bin
+  local data=$1 product resdir desktop
   product=$(_youglidetube_product)
   resdir="$pkgdir/usr/lib/$product"
   desktop="$pkgdir/usr/share/applications/$product.desktop"
@@ -64,13 +64,11 @@ _youglidetube_install() {
   fi
 
   # The AUR ships one name for every channel: the .deb installs
-  # /usr/bin/youglidetube, or /usr/bin/youglidetube-beta for betas.
-  local bin
-  for bin in youglidetube youglidetube-beta; do
-    if [[ -e $pkgdir/usr/bin/$bin ]]; then
-      mv "$pkgdir/usr/bin/$bin" "$pkgdir/usr/bin/youglidetube"
-    fi
-  done
+  # /usr/bin/youglidetube, or /usr/bin/youglidetube-beta for betas,
+  # so only the beta binary needs renaming.
+  if [[ -e $pkgdir/usr/bin/youglidetube-beta ]]; then
+    mv "$pkgdir/usr/bin/youglidetube-beta" "$pkgdir/usr/bin/youglidetube"
+  fi
   sed -Ei 's/^(Exec|StartupWMClass)=youglidetube(-beta)?( |$)/\1=youglidetube\3/' "$desktop"
   if [[ ! -x $pkgdir/usr/bin/youglidetube ]] ||
     grep -E '^Exec=' "$desktop" | grep -Evq '^Exec=youglidetube( |$)'; then
