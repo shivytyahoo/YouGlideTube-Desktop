@@ -294,7 +294,12 @@ impl HomeFeedService {
         let mut appended = 0usize;
         let mut snapshot: Option<(Vec<Card>, HashMap<String, Origin>)> = None;
         self.update(app, generation, |feed| {
-            let existing: HashSet<&str> = feed.snapshot.cards.iter().map(Card::id).collect();
+            let existing: HashSet<String> = feed
+                .snapshot
+                .cards
+                .iter()
+                .map(|card| card.id().to_string())
+                .collect();
             for card in cards.iter().filter(|card| !existing.contains(card.id())) {
                 feed.snapshot
                     .origins

@@ -182,7 +182,7 @@ impl HomeFeedService {
             .iter()
             .map(|(key, (feed, at))| (key.clone(), feed.is_empty(), *at))
             .collect();
-        let empty = results
+        let empty: Vec<String> = results
             .into_iter()
             .filter(|(key, is_empty, at)| {
                 *is_empty
