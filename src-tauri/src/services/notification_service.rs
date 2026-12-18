@@ -516,7 +516,10 @@ mod tests {
         ];
         let targets = merge_poll_targets(local, guide);
         assert_eq!(
-            targets.iter().map(|sub| sub.id.as_str()).collect::<Vec<_>>(),
+            targets
+                .iter()
+                .map(|sub| sub.id.as_str())
+                .collect::<Vec<_>>(),
             ["UC1", "UC2"]
         );
     }

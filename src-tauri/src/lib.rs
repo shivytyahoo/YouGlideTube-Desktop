@@ -112,8 +112,8 @@ use commands::notes::{
 use commands::notifications::{
     cancel_upcoming_reminder, check_comment_interactions_now, check_subscriptions_now,
     clear_notifications, delete_notification, get_notifications, get_unread_notification_count,
-    get_upcoming_reminders, mark_all_notifications_read, mark_notification_read, restore_notification,
-    set_upcoming_reminder,
+    get_upcoming_reminders, mark_all_notifications_read, mark_notification_read,
+    restore_notification, set_upcoming_reminder,
 };
 #[cfg(not(target_os = "macos"))]
 use commands::pip::PIP_WINDOW_LABEL;
