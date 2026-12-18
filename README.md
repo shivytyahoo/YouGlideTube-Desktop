@@ -22,6 +22,8 @@
   <sub>Windows installer, macOS DMG and Linux packages — see <a href="#install">Install</a> below</sub>
 </p>
 
+<p align="center"><a href="https://shivytyahoo.github.io/YouGlideTube/"><b>🌐 Website — downloads, F-Droid repo and details</b></a></p>
+
 ## About
 
 **YouGlideTube Desktop** is the desktop version of
