@@ -92,6 +92,7 @@ export function ChannelAboutDialog({ channel, open, onClose }: ChannelAboutDialo
           {description && (
             <LinkedText
               text={description}
+              rich={about?.descriptionRich}
               className="select-text whitespace-pre-wrap text-sm leading-relaxed text-chrome-neutral-300"
             />
           )}

@@ -17,7 +17,6 @@ interface ChannelShortsGridProps {
   /** The channel tab these shorts came from, so tapping one opens the channel's paginated queue. */
   queue?: {
     channelId: string;
-    sortIndex: number;
     tabParams: string | null;
     pageToken: string | null;
   } | null;
@@ -30,8 +29,6 @@ export const ChannelShortsGrid: React.FC<ChannelShortsGridProps> = ({ shorts, qu
     return {
       kind: "channel",
       channelId: queue.channelId,
-      startVideoId: "",
-      sortIndex: queue.sortIndex,
       tabParams: queue.tabParams,
       pageToken: queue.pageToken,
     };

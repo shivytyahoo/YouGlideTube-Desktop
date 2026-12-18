@@ -128,7 +128,8 @@ const selectVariantByBandwidth = (
     [...playable].sort(
       (a, b) =>
         Math.abs((a.height || 0) - targetHeight) - Math.abs((b.height || 0) - targetHeight) ||
-        codecRank(a.mimeType) - codecRank(b.mimeType),
+        codecRank(a.mimeType) - codecRank(b.mimeType) ||
+        (a.bitrate || 0) - (b.bitrate || 0),
     )[0] ?? null
   );
 };
@@ -199,7 +200,19 @@ export const directCoversPreferredQuality = (info: StreamInfo, preferredQuality:
   if (!info.resolvedClient || !DIRECT_CLIENT_NAMES.has(info.resolvedClient)) return false;
   const muxed = (info.variants || []).filter((variant) => variant.isPlayable && isMuxedVariant(variant));
   if (muxed.length === 0) return false;
-  if (preferredQuality === "Auto") return true;
+  if (preferredQuality === "Auto") {
+    // Auto must stay free to climb: a muxed file only covers it when no
+    // adaptive rung reaches higher. Otherwise the manifest goes first and
+    // ABR climbs past the muxed ceiling instead of being capped by it.
+    const muxedTop = Math.max(0, ...muxed.map((variant) => variant.height || 0));
+    const adaptiveTop = Math.max(
+      0,
+      ...(info.variants || [])
+        .filter((variant) => variant.isPlayable && variant.isVideoOnly)
+        .map((variant) => variant.height || 0),
+    );
+    return muxedTop >= adaptiveTop;
+  }
   const target = Number.parseInt(preferredQuality, 10);
   if (!Number.isFinite(target)) return true;
   const top = Math.max(0, ...muxed.map((variant) => variant.height || 0));
@@ -280,11 +293,22 @@ export const normalizePlaybackMethod = (value: string | undefined | null): Playb
     ? (value as PlaybackMethod)
     : "auto";
 
-/** The Auto order, unchanged: the method is enforced when the video is
- * resolved, not by reordering transports afterwards. */
-export const orderSourceModesByMethod = (available: SourceMode[], _method: PlaybackMethod): SourceMode[] => {
-  return [...available];
-};
+/**
+ * The quality a recovery re-resolve starts on. A manual pick is a lock: it
+ * survives fresh links for the same video — at its exact height, 4320p
+ * included — whenever that variant is still offered, and Auto stays Auto.
+ * Only a variant the fresh resolve no longer offers falls back to the
+ * preferred-quality pick.
+ */
+export function preservedQualityId(
+  previousQualityId: string,
+  variants: StreamVariant[],
+  preferredVariantId?: string | null,
+): string {
+  if (previousQualityId === "auto") return "auto";
+  if (variants.some((variant) => variant.id === previousQualityId)) return previousQualityId;
+  return preferredVariantId || "auto";
+}
 
 const pickDirectVariantUrl = (info: StreamInfo, qualityId: string, preferredCodec: string): string | null => {
   const canUseAdaptive = (info.audioTracks || []).some((track) => !!track.localUrl);
@@ -325,8 +349,6 @@ export interface VideoStream {
   hlsManifestUrl: string | null;
   isLive: boolean;
   sourceMode: SourceMode;
-  /** The modes this video offers, in Auto order; the player menu lists these. */
-  availableSourceModes: SourceMode[];
   /** The saved playback-method preference ("auto" when unset or unknown). */
   playbackMethod: PlaybackMethod;
   selectedQualityId: string;
@@ -357,8 +379,8 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
   const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
   const setCaptionsInStore = usePlayerStore((s) => s.setCaptions);
   const captionsInStore = usePlayerStore((s) => s.captions);
-  const preferredQuality = useAppSettingsStore((s) => s.values[SETTINGS.DEFAULT_QUALITY_WIFI] ?? "1080p");
-  const preferredCodec = useAppSettingsStore((s) => s.values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "H.264");
+  const preferredQuality = useAppSettingsStore((s) => s.values[SETTINGS.DEFAULT_QUALITY_WIFI] ?? "Auto");
+  const preferredCodec = useAppSettingsStore((s) => s.values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto");
   const playbackMethod = normalizePlaybackMethod(
     useAppSettingsStore((s) => s.values[SETTINGS.PLAYBACK_METHOD] ?? "auto"),
   );
@@ -375,7 +397,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
   const [hlsManifestUrl, setHlsManifestUrl] = useState<string | null>(null);
   const [isLive, setIsLive] = useState(false);
   const [sourceMode, setSourceMode] = useState<SourceMode>("unavailable");
-  const [availableSourceModes, setAvailableSourceModes] = useState<SourceMode[]>([]);
   const [selectedQualityId, setSelectedQualityId] = useState<string>("auto");
   const [resumeTime, setResumeTime] = useState(0);
   const reResolveHistoryRef = useRef<ReResolveHistory | null>(null);
@@ -461,7 +482,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
       streamInfoRef.current = null;
       attemptedModesRef.current = new Set(["direct"]);
       setSelectedQualityId("auto");
-      setAvailableSourceModes(["direct"]);
       if (!video.title) {
         usePlayerStore.getState().enrichCurrentVideo(video.id, {
           title: local.title,
@@ -505,7 +525,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
       setStreamVideoId(null);
       setDashManifestUrl(null);
       setHlsManifestUrl(null);
-      setAvailableSourceModes([]);
       setAudioTracks([]);
       setStoryboard([]);
       setProjection(null);
@@ -513,6 +532,10 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
       setStreamVariants([]);
       publishCaptions([]);
       setIsLive(false);
+      // A quality locked on the previous video never leaks into this one.
+      // The store's copy is left alone: a pop-out handoff reads its pick
+      // from there once this resolve lands.
+      setSelectedQualityId("auto");
       setSourceMode("unavailable");
       lastPlayedTimeRef.current = 0;
       handResumeToSource(0);
@@ -548,7 +571,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
             streamInfoRef.current = null;
             attemptedModesRef.current = new Set(["direct"]);
             setSelectedQualityId("auto");
-            setAvailableSourceModes(["direct"]);
             const offlineHandoff = resolveHandoff(currentVideo, false);
             handResumeToSource(offlineHandoff.resumeTime);
             setSourceMode("direct");
@@ -618,7 +640,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         handResumeToSource(handoff.resumeTime);
 
         const availableModes = orderModesForVideo(info, initialQualityId);
-        setAvailableSourceModes(availableModes);
         const initialMode: SourceMode = availableModes[0] || "unavailable";
         attemptedModesRef.current.add(initialMode);
         setSourceMode(initialMode);
@@ -661,9 +682,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         setLoudnessDb(null);
         setDashManifestUrl(null);
         setHlsManifestUrl(null);
-        setAvailableSourceModes([]);
         setIsLive(false);
-        setSelectedQualityId("auto");
         const info = classifyPlayerError(err);
         setStreamError(info.rawMessage);
         setStreamErrorKind(info.kind);
@@ -687,7 +706,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         handResumeToSource(positionNow());
         setSelectedQualityId(qualityId);
         usePlayerStore.getState().setSelectedQualityId(qualityId);
-        setAvailableSourceModes(orderModesForVideo(info, qualityId));
         // The manual upgrade is not a failure of direct playback: leave it
         // available as the fallback if the manifest cannot play.
         attemptedModesRef.current = new Set<SourceMode>(["dash-native"]);
@@ -831,6 +849,9 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
   const onHardRetry = useCallback(() => {
     if (!currentVideo) return;
     const resumeAt = streamInfoRef.current?.isLive ? 0 : positionNow();
+    // Captured before the variants are cleared: the manual lock (or Auto)
+    // this recovery must come back on, mirroring the pop-out handoff.
+    const previousQualityId = selectedQualityId;
     // Shares the first load's token, so switching videos drops a late answer.
     const loadToken = ++loadTokenRef.current;
     const isCurrentLoad = () => loadTokenRef.current === loadToken;
@@ -843,11 +864,10 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     setStoryboard([]);
     setProjection(null);
     setLoudnessDb(null);
-    setSelectedQualityId("auto");
     setStreamError(null);
     setStreamErrorKind(null);
     stallExhaustedCyclesRef.current = 0;
-    recordPlayerEvent(`video hard retry: ${currentVideo.id}`);
+    recordPlayerEvent(`video hard retry: ${currentVideo.id} quality=${previousQualityId}`);
     if (isLocalMediaId(currentVideo.id)) {
       void playLocalFile(currentVideo, isCurrentLoad)
         .catch((err) => {
@@ -885,7 +905,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
           preferredCodec,
           canUseAdaptive,
         );
-        const initialQualityId = preferredVariant?.id || "auto";
+        const initialQualityId = preservedQualityId(previousQualityId, info.variants || [], preferredVariant?.id);
         setSelectedQualityId(initialQualityId);
         usePlayerStore.getState().setSelectedQualityId(initialQualityId);
         setStreamError(null);
@@ -894,7 +914,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
 
         const modes = orderModesForVideo(info, initialQualityId);
         const mode = modes[0] || "unavailable";
-        setAvailableSourceModes(modes);
         attemptedModesRef.current.add(mode);
         setSourceMode(mode);
         if (mode === "unavailable") {
@@ -920,7 +939,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         hardRetryInFlightRef.current = false;
         setLoadingStream(false);
       });
-  }, [currentVideo, preferredCodec, preferredQuality, publishCaptions, handResumeToSource, playLocalFile, orderModesForVideo, setSourceForMode]);
+  }, [currentVideo, preferredCodec, preferredQuality, publishCaptions, handResumeToSource, playLocalFile, orderModesForVideo, setSourceForMode, selectedQualityId]);
   hardRetryRef.current = onHardRetry;
 
   /** A method pick from the player menu: persist it, then re-resolve the
@@ -954,7 +973,6 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     hlsManifestUrl,
     isLive,
     sourceMode,
-    availableSourceModes,
     playbackMethod,
     selectedQualityId,
     resumeTime,

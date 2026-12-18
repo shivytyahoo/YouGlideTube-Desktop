@@ -310,24 +310,48 @@ fn activation_payload(entry: &PendingNotification) -> String {
     serde_json::Value::Object(payload).to_string()
 }
 
+/// Local subscriptions plus guide channels not already among them.
+fn merge_poll_targets(
+    local: Vec<StoredSubscription>,
+    guide: Vec<crate::models::channel::ChannelSummary>,
+) -> Vec<StoredSubscription> {
+    let mut seen: HashSet<String> = local.iter().map(|sub| sub.id.clone()).collect();
+    let mut targets = local;
+    for channel in guide {
+        if seen.insert(channel.channel_id.clone()) {
+            targets.push(StoredSubscription {
+                id: channel.channel_id,
+                name: Some(channel.name),
+            });
+        }
+    }
+    targets
+}
+
 pub async fn poll_subscriptions(app: &AppHandle, pool: &sqlx::SqlitePool) -> AppResult<usize> {
     if !master_enabled(pool).await {
         return Ok(0);
     }
 
     let enabled = load_enabled_map(pool).await;
-    let targets: Vec<StoredSubscription> = load_subscriptions(pool)
-        .await
+    // Guide-only channels (subscribed on the account, never saved locally)
+    // are poll targets too, or their uploads never notify.
+    let yt = app.state::<YoutubeService>();
+    let guide = if yt.is_signed_in() {
+        yt.browse_guide_subscriptions().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let targets = merge_poll_targets(load_subscriptions(pool).await, guide)
         .into_iter()
         .filter(|sub| enabled.get(&sub.id).copied().unwrap_or(true))
-        .collect();
+        .collect::<Vec<_>>();
 
     if targets.is_empty() {
         return Ok(0);
     }
 
     let client = crate::api::http::shared_client();
-    let yt = app.state::<YoutubeService>();
     let announce_shorts = setting_is_on(pool, KEY_SHORTS_CONTENT).await
         && setting_is_on(pool, KEY_SUBSCRIPTION_SHORTS).await
         && setting_is_on(pool, KEY_NOTIFY_SHORTS).await;
@@ -469,6 +493,33 @@ pub fn spawn_poll_loop(app: AppHandle, pool: sqlx::SqlitePool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_only_channels_join_the_poll_targets() {
+        let local = vec![StoredSubscription {
+            id: "UC1".to_string(),
+            name: None,
+        }];
+        let guide = vec![
+            crate::models::channel::ChannelSummary {
+                channel_id: "UC1".to_string(),
+                name: "One".to_string(),
+                avatar_url: None,
+                subscriber_count_text: None,
+            },
+            crate::models::channel::ChannelSummary {
+                channel_id: "UC2".to_string(),
+                name: "Two".to_string(),
+                avatar_url: None,
+                subscriber_count_text: None,
+            },
+        ];
+        let targets = merge_poll_targets(local, guide);
+        assert_eq!(
+            targets.iter().map(|sub| sub.id.as_str()).collect::<Vec<_>>(),
+            ["UC1", "UC2"]
+        );
+    }
 
     fn video(id: &str) -> VideoSummary {
         VideoSummary {

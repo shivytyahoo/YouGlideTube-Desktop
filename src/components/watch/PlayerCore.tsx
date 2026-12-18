@@ -22,7 +22,9 @@ import { noteWatchLaterFinished, noteWatchLaterProgress } from "../../lib/watchL
 import { seekToTime } from "../../lib/playerSeek";
 import { progressTickBelongsTo } from "../../lib/playerProgress";
 import { classifyPlayerError } from "../../lib/playerError";
-import { copyPlayerReport } from "../../lib/playerDiagnostics";
+import { buildPlayerReport, copyPlayerReport } from "../../lib/playerDiagnostics";
+import { pickSaveFile } from "../../lib/dialogs";
+import { writeBackupFile } from "../../lib/api/files";
 import { openExternalOrOfferCopy } from "../../lib/openExternal";
 import { youtubeWatchUrl } from "../../lib/youtubeUrl";
 import { getString } from "../../lib/i18n/index";
@@ -340,6 +342,35 @@ export function PlayerCore({ videoId, videoDetails, onEnded }: PlayerCoreProps) 
     return copied;
   }, [errorInfo, videoId, title, watchUrl, stream.sourceMode, stream.selectedQualityId, stream.isLive, showToast]);
 
+  const handleSaveLogs = useCallback(async () => {
+    if (!errorInfo) return false;
+    try {
+      const report = await buildPlayerReport({
+        surface: "video",
+        error: errorInfo,
+        videoId,
+        title,
+        watchUrl,
+        details: {
+          sourceMode: stream.sourceMode,
+          selectedQualityId: stream.selectedQualityId,
+          isLive: stream.isLive,
+        },
+      });
+      const defaultName = `youglidetube_player_logs_${new Date().toISOString().slice(0, 10)}.log`;
+      const savePath = await pickSaveFile(getString("diagnostics_save"), defaultName, [
+        { name: "Log", extensions: ["log", "txt"] },
+      ]);
+      if (!savePath) return false;
+      await writeBackupFile(savePath, report);
+      showToast({ variant: "success", message: getString("diagnostics_saved") });
+      return true;
+    } catch {
+      showToast({ variant: "error", message: getString("diagnostics_save_failed") });
+      return false;
+    }
+  }, [errorInfo, videoId, title, watchUrl, stream.sourceMode, stream.selectedQualityId, stream.isLive, showToast]);
+
   const handleOpenInBrowser = useCallback(() => {
     if (watchUrl) void openExternalOrOfferCopy(watchUrl);
   }, [watchUrl]);
@@ -354,6 +385,7 @@ export function PlayerCore({ videoId, videoDetails, onEnded }: PlayerCoreProps) 
       errorInfo={errorInfo}
       onSignIn={openSignInDialog}
       onCopyLogs={handleCopyLogs}
+      onSaveLogs={handleSaveLogs}
       onOpenInBrowser={handleOpenInBrowser}
       qualities={stream.streamVariants}
       captions={captions}

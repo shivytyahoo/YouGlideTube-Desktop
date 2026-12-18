@@ -94,9 +94,9 @@ export function ChannelCard({
     // must always work, signed in or not.
     if (!subscribed && onSubscribeRequest && !(await onSubscribeRequest())) return;
     if (subscribed) {
-      void unsubscribe(cleanId, { learn: true });
+      void unsubscribe(cleanId);
     } else {
-      void subscribe(cleanId, name, avatarUrl ?? undefined, { learn: true });
+      void subscribe(cleanId, name, avatarUrl ?? undefined);
     }
   };
 

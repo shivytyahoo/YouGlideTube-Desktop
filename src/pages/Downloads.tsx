@@ -63,6 +63,7 @@ interface MusicEntry {
   key: string;
   recordId?: number;
   song: SongItem;
+  progress?: DownloadProgress;
 }
 
 function progressToVideo(progress: DownloadProgress): VideoSummary {
@@ -157,7 +158,7 @@ export const Downloads: React.FC<DownloadsProps> = ({ onPlay }) => {
   const musicEntries = useMemo<MusicEntry[]>(() => {
     const fromActive = inProgress
       .filter((item) => item.mediaKind !== "video")
-      .map<MusicEntry>((item) => ({ key: `active-${item.id}`, song: progressToSong(item) }));
+      .map<MusicEntry>((item) => ({ key: `active-${item.id}`, song: progressToSong(item), progress: item }));
     const fromRecords = sortedRecords
       .filter((record) => record.mediaKind !== "video" && record.collectionDbId == null)
       .map<MusicEntry>((record) => ({
@@ -428,12 +429,17 @@ export const Downloads: React.FC<DownloadsProps> = ({ onPlay }) => {
                       selected={entry.recordId != null && selectedIds.has(entry.recordId)}
                       onToggle={entry.recordId != null ? () => toggleSelected(entry.recordId!) : undefined}
                     >
-                      <MusicItemCard
-                        variant="track-list"
-                        item={entry.song}
-                        className="bg-surface-container-low pe-3"
-                        onPlay={() => void playQueue(musicSongs, index)}
-                      />
+                      <div className="relative overflow-hidden rounded-xl">
+                        <MusicItemCard
+                          variant="track-list"
+                          item={entry.song}
+                          className="bg-surface-container-low pe-3"
+                          onPlay={() => void playQueue(musicSongs, index)}
+                        />
+                        {entry.progress ? (
+                          <DownloadProgressOverlay progress={entry.progress} />
+                        ) : null}
+                      </div>
                     </SelectableRow>
                   ))}
                 </div>

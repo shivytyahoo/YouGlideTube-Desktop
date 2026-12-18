@@ -40,13 +40,18 @@ export function shortsKeyAction(event: Pick<KeyboardEvent, "key" | "shiftKey">):
  * with whatever has them, and a dialog on top of the page keeps them all. Focus may still be outside
  * a dialog, so the check isn't on the key's target.
  */
-export function listenForShortsKeys(handle: (action: ShortsKeyAction, event: KeyboardEvent) => boolean): () => void {
+export function listenForShortsKeys(
+  handle: (action: ShortsKeyAction, event: KeyboardEvent) => boolean,
+  options?: { ignorePageKeys?: () => boolean },
+): () => void {
   const onKey = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
     if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.querySelector('[aria-modal="true"]:not([aria-hidden="true"])')) return;
     const action = shortsKeyAction(event);
+    // With the comments/description panel open, arrows scroll the panel.
+    if (action?.type === "page" && options?.ignorePageKeys?.()) return;
     if (!action || !handle(action, event)) return;
     event.preventDefault();
     event.stopPropagation();

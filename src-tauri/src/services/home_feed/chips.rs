@@ -18,7 +18,7 @@ use super::chips_rewatch::{
 };
 use super::inputs::Inputs;
 use super::lanes;
-use super::load::{STARTER_QUERIES, inputs_disliked, local_sources};
+use super::load::{STARTER_QUERIES, inputs_disliked, local_sources, server_hygiene};
 use super::seeds::select_with_long_term;
 use super::{HomeFeedService, now_ms};
 use crate::api::innertube::extractors::server_feed::ServerChip;
@@ -164,6 +164,9 @@ impl HomeFeedService {
     pub async fn chips(&self, app: &AppHandle) -> HomeChips {
         let pool = app.state::<SqlitePool>();
         let now = now_ms();
+        // Signed in, only the server's topic chips are offered; the
+        // locally built chips are guest-only.
+        let signed_in = app.state::<YoutubeService>().is_signed_in();
         let (has_mixes, has_watched) = match known_inputs(&pool, now).await {
             Some(inputs) => (
                 rewatch_seeds(&inputs, now).len() >= MIXES_MIN,
@@ -190,9 +193,16 @@ impl HomeFeedService {
             .map(|(key, _, _)| key)
             .collect();
         HomeChips {
-            has_mixes,
-            has_watched,
-            empty,
+            has_mixes: has_mixes && !signed_in,
+            has_watched: has_watched && !signed_in,
+            empty: if signed_in {
+                empty
+                    .into_iter()
+                    .filter(|key| key.starts_with("server:"))
+                    .collect()
+            } else {
+                empty
+            },
             server_chips: self.inner.server_chips.lock().unwrap().clone(),
         }
     }
@@ -202,6 +212,11 @@ impl HomeFeedService {
         let Some(chip) = self.chip(key) else {
             return ChipFeed::default();
         };
+        // A locally built chip is never served signed in, even if a stale
+        // frontend asks for one.
+        if app.state::<YoutubeService>().is_signed_in() && !matches!(chip, Chip::Server { .. }) {
+            return ChipFeed::default();
+        }
         let now = now_ms();
         if !refresh
             && let Some((feed, at)) = self.inner.chip_results.lock().unwrap().get(key)
@@ -275,8 +290,7 @@ impl HomeFeedService {
     }
 
     /// One server chip's videos: the home feed browsed with the chip's
-    /// params (or plain, when the chip carries none). The fresh page
-    /// refreshes the stored chips and continuation with it.
+    /// params (or plain, when the chip carries none).
     async fn server_chip_videos(
         &self,
         app: &AppHandle,
@@ -293,8 +307,15 @@ impl HomeFeedService {
             .and_then(|chip| chip.params.clone());
         let yt = app.state::<YoutubeService>();
         let page = yt.browse_home_feed(None, params.as_deref()).await.ok()?;
-        self.store_server_page(&page);
+        // A chip browse never touches the main feed's continuation or
+        // server ids: paging All must continue the All feed, not a chip's.
         let pool = app.state::<SqlitePool>();
+        if yt.is_signed_in() {
+            let inputs = known_inputs(&pool, now).await?;
+            let mut cards = server_hygiene(page, &inputs, now);
+            cards.truncate(MAX_VIDEOS);
+            return Some(cards);
+        }
         let known = known(&pool, now).await?;
         let cards: Vec<Card> = page
             .videos

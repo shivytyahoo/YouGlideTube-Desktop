@@ -72,6 +72,18 @@ describe("visibleChipKeys", () => {
     ]);
   });
 
+  it("signed in, offers only All and the server chips", () => {
+    expect(visibleChipKeys(chips({ serverChips }), NEW_TO_YOU_CHIP, true)).toEqual([
+      ALL_CHIP,
+      "server:Music",
+      "server:Gaming",
+    ]);
+    expect(chipToRestore(MIXES_CHIP, chips({ serverChips }), true)).toBe(ALL_CHIP);
+    expect(chipToRestore(serverChipKey("Music"), chips({ serverChips }), true)).toBe(
+      serverChipKey("Music"),
+    );
+  });
+
   it("never takes away the chosen server chip, even when it came back empty", () => {
     const key = serverChipKey("Music");
     expect(visibleChipKeys(chips({ serverChips, empty: [key] }), key)).toContain(key);

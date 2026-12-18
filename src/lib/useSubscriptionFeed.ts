@@ -75,20 +75,6 @@ async function persistFeed(key: string, feed: Omit<CachedFeed, 'cachedAt'>, cach
   }
 }
 
-/** Upload titles a channel is read by; more than a few say nothing new about it. */
-const UPLOADS_PER_CHANNEL = 6;
-
-export function recentUploadsPerChannel(videos: VideoSummary[]): VideoSummary[] {
-  const counts = new Map<string, number>();
-  return videos.filter((video) => {
-    const channelId = video.channelId ?? '';
-    if (!channelId) return false;
-    const count = counts.get(channelId) ?? 0;
-    counts.set(channelId, count + 1);
-    return count < UPLOADS_PER_CHANNEL;
-  });
-}
-
 const feedKey = (channelIds: string[]) => [...channelIds].sort().join('|');
 
 /** Keeps a finished scan: memory for this session, disk for the next, and the engine's reading of it. */

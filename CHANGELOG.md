@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.7 (Stable) — 2026-12-18
+
+A full-audit stable release: every feature and setting checked, playback aligned with the mobile app.
+
+- Playback uses the same method as the mobile app now: the lightest stream at every height (AV1 before VP9 before H.264 where the machine can decode it), segment fetching over one kept-alive connection with the range in the URL, a real buffer cushion, and refused streams swapped silently - so videos start fast and keep playing without buffering, exactly like the phone.
+- Default quality is Auto now, and Auto climbs only as far as the measured connection and the player size honestly allow, instead of jumping to 4K in a small window or sitting locked at 1080p forever. A quality you pick yourself still stays exactly where you put it, even through a stall, a retry or a playback-method change.
+- The startup and rebuffer buffer settings in Settings actually work now, and the Network tab shows the effective buffer values for the profile you picked.
+- Mini player and picture-in-picture audio glitches are fixed: the pop-out only unmutes once its audio has truly settled, returning corrects the position exactly instead of replaying seconds, the handoff no longer waits on the music player's audio element, and minimising with Background Play off really pauses.
+- Signed-in Home is the server feed only, like the phone: no local recommendations mixed in after sign-in, signing in or out refreshes Home immediately, and topic chips no longer disturb the main feed's endless scrolling.
+- Search keeps going: the All tab pages endlessly, filters belong to the query they were set on, music search follows the search box, hashtag links open in the app, and Explore remembers where you were and can retry a failed grid.
+- Subscriptions scroll endlessly when signed in, the Shorts shelf fills, unsubscribing a channel really unsubscribes it, a failed refresh keeps your feed on screen, and new-video notifications cover the channels on your account, with a Mark all read button in the inbox.
+- Playlists are honest now: server and local playlists sort and reorder in one list, descriptions save to the server instead of vanishing, adding videos never creates duplicates, a failed reorder rolls back, and Watch Later no longer appears twice.
+- Shorts recover from a stall by themselves, the audio-language row appears in DASH playback, comments can be sorted in Shorts and under posts, the sound pill always leads somewhere, long sessions stay light, and arrow keys no longer throw you to the next Short while you are reading comments.
+- Channel pages: the Shows tab appears, About is always reachable, mentions in posts and descriptions are tappable, post authors open their channel, polls can be voted on where the server allows it, and channel search shows Shorts, playlists and posts too.
+- Every setting was checked one by one: thumbnail quality, Refresh Home on reselect and bedtime end time now do what they say, the blocked-content PIN needs the current PIN to change, the master Notifications switch really gates downloads, reminders and update checks, settings search finds SponsorBlock, scrobbling and the rest, and the About Website link goes to the YouGlideTube site.
+- Backups restore everything they contain, including the taste data and subscribed channels they used to silently drop, and download folder paths stay on the machine they belong to.
+- Up Next keeps adding videos as you scroll instead of waiting for a Show more tap, the HDR badge follows the stream actually playing, and the playback error screen can save its diagnostics report to a file.
+- Dead and fake pieces were removed: unreachable code, settings that did nothing, and controls that only pretended to work are gone, so everything you can see in the app really works.
+
 ## 1.0.6 — 2026-12-02
 
 A fixes release on top of 1.0.5.

@@ -3,6 +3,8 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { RailTooltip } from './RailTooltip';
 import { wantsBackgroundTab } from '../../lib/clickIntent';
 import { useUiStore } from '../../store/useUiStore';
+import { useAppSettingsStore } from '../../store/useAppSettingsStore';
+import { SETTINGS } from '../../lib/settings/schema';
 
 type SidebarItemProps = {
   icon: ReactNode;
@@ -79,7 +81,11 @@ export function SidebarItem({
             // that changes nothing on screen.
             if (location.pathname === to) {
               event.preventDefault();
-              requestPageRefresh();
+              // "Refresh Home when reselected" gates only the Home row; the
+              // top-bar refresh button always reloads.
+              const homeReselectOff = to === '/'
+                && useAppSettingsStore.getState().values[SETTINGS.REFRESH_HOME_ON_RESELECT] === 'false';
+              if (!homeReselectOff) requestPageRefresh();
             }
             onClick?.(event);
           }}

@@ -29,6 +29,7 @@ const { useUpdaterStore } = await import("./useUpdaterStore");
 describe("useUpdaterStore.checkForUpdates", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getSetting.mockResolvedValue(null);
     useUpdaterStore.setState({ phase: "idle", support: null });
   });
 
@@ -41,6 +42,25 @@ describe("useUpdaterStore.checkForUpdates", () => {
     expect(checkForAppUpdate).not.toHaveBeenCalled();
     expect(useUpdaterStore.getState().support).toEqual({ supported: false, reason: "flatpak" });
     expect(useUpdaterStore.getState().phase).toBe("idle");
+  });
+
+  it("does not auto-check while the master notifications switch is off", async () => {
+    getSetting.mockImplementation(async (key: string) =>
+      key === "notifications_enabled" ? "false" : null,
+    );
+    getUpdateSupport.mockResolvedValue({ supported: true, reason: null });
+
+    await expect(useUpdaterStore.getState().checkForUpdates({ silent: true })).resolves.toBe(
+      "uptodate",
+    );
+    expect(checkForAppUpdate).not.toHaveBeenCalled();
+
+    // A check the user pressed for still runs.
+    checkForAppUpdate.mockResolvedValue(null);
+    await expect(useUpdaterStore.getState().checkForUpdates({ silent: false })).resolves.toBe(
+      "uptodate",
+    );
+    expect(checkForAppUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("checks normally when updates are supported", async () => {

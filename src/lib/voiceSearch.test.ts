@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 
 import { BackendApiError } from "./api/errors";
 import {
-  isVoiceSearchAvailable,
   startVoiceSearch,
   voiceSearchErrorKey,
   type SpeechRecognitionInstance,
@@ -53,7 +52,6 @@ describe("voiceSearch", () => {
   });
 
   it("reports unavailable and returns null when the webview exposes no recognizer", () => {
-    expect(isVoiceSearchAvailable()).toBe(false);
     const onTranscript = vi.fn();
     expect(startVoiceSearch({ onTranscript, onError: vi.fn() })).toBeNull();
     expect(onTranscript).not.toHaveBeenCalled();
@@ -61,7 +59,6 @@ describe("voiceSearch", () => {
 
   it("starts recognition and delivers the spoken text once, trimmed", () => {
     (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = FakeRecognition;
-    expect(isVoiceSearchAvailable()).toBe(true);
     const onTranscript = vi.fn();
     const onEnd = vi.fn();
     const handle = startVoiceSearch({ onTranscript, onError: vi.fn(), onEnd });

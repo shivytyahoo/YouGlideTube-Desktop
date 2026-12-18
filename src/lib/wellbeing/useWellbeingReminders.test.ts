@@ -103,6 +103,38 @@ describe("the break reminder", () => {
   });
 });
 
+describe("silencing break reminders", () => {
+  it("stays quiet inside the sleep window, then resumes after it", () => {
+    // Noon start; sleep window 12:30-13:30, break every 30 minutes.
+    settings.values = {
+      [SETTINGS.BREAK_REMINDER]: "true",
+      [SETTINGS.BREAK_FREQUENCY]: "30",
+      [SETTINGS.BEDTIME_REMINDER]: "true",
+      [SETTINGS.BEDTIME_START]: "12:30",
+      [SETTINGS.BEDTIME_END]: "13:30",
+    };
+    mount();
+    advance(31 * MINUTE);
+    // The bedtime reminder itself fires at 12:30; no break reminder inside.
+    expect(notifications).toEqual(["It's bedtime"]);
+    advance(55 * MINUTE);
+    expect(notifications).toEqual(["It's bedtime"]);
+    advance(31 * MINUTE);
+    expect(notifications).toEqual(["It's bedtime", "Take a break"]);
+  });
+
+  it("stays quiet while the master notifications switch is off", () => {
+    settings.values = {
+      [SETTINGS.BREAK_REMINDER]: "true",
+      [SETTINGS.BREAK_FREQUENCY]: "30",
+      [SETTINGS.NOTIFICATIONS_ENABLED]: "false",
+    };
+    mount();
+    advance(90 * MINUTE);
+    expect(notifications).toEqual([]);
+  });
+});
+
 describe("the bedtime reminder", () => {
   it("fires once at its time, and again the next day while the app runs", () => {
     settings.values = { [SETTINGS.BEDTIME_REMINDER]: "true", [SETTINGS.BEDTIME_START]: "23:00" };

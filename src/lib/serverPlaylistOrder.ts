@@ -21,11 +21,8 @@ export function loadServerPlaylistOrder(playlistId: string): string[] {
 }
 
 export function saveServerPlaylistOrder(playlistId: string, videoIds: string[]): void {
-  try {
-    profileStorage.setItem(`${ORDER_KEY_PREFIX}${playlistId}`, JSON.stringify(videoIds));
-  } catch (error) {
-    console.error("Failed to persist the playlist order", error);
-  }
+  // Throws on failure so the caller can roll the drag back.
+  profileStorage.setItem(`${ORDER_KEY_PREFIX}${playlistId}`, JSON.stringify(videoIds));
 }
 
 /** Placed rows first, in the viewer's order; anything not placed yet follows in the account's order. */

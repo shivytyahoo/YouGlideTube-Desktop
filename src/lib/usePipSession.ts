@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useAppSettingsStore, setSettingValue } from "../store/useAppSettingsStore";
 import { useSettingsStore } from "../store/useSettingsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
-import { seekToTime, PLAYER_VIDEO } from "./playerSeek";
+import { seekToTime, PLAYER_AUDIO, PLAYER_VIDEO } from "./playerSeek";
 import { SETTINGS } from "./settings/schema";
 import { PIP_RETURN_REQUEST_EVENT } from "./pipHandoff";
 import {
@@ -226,7 +226,7 @@ export function usePipSession() {
       if (store.playbackStartedVideoId !== store.currentVideo.id) return;
       const video = document.querySelector<HTMLVideoElement>(PLAYER_VIDEO);
       if (!video) return;
-      const audio = document.querySelector<HTMLAudioElement>("audio");
+      const audio = document.querySelector<HTMLAudioElement>(PLAYER_AUDIO);
       const warmup = latestWarmupRef.current;
       const targetSeconds = warmup
         ? extrapolatedPosition({
@@ -413,10 +413,22 @@ export function usePipSession() {
               ? Math.max(0, video.duration - video.currentTime)
               : TAKEOVER_SEEK_BUFFER_SECONDS;
           const required = Math.min(TAKEOVER_SEEK_BUFFER_SECONDS, remaining);
+          // Separate-audio playback seeks two elements; unmuting on the
+          // video's settle alone plays the audio element's pre-seek slice.
+          const audio = payload.playing
+            ? document.querySelector<HTMLAudioElement>(PLAYER_AUDIO)
+            : null;
+          const audioSettled =
+            !audio ||
+            (!audio.paused &&
+              !audio.seeking &&
+              audio.readyState >= 3 &&
+              Math.abs(audio.currentTime - video.currentTime) <= 0.35);
           if (
             !video.seeking &&
             video.readyState >= 3 &&
-            bufferedAheadSeconds(bufferedRangesFromMedia(video), video.currentTime) >= required
+            bufferedAheadSeconds(bufferedRangesFromMedia(video), video.currentTime) >= required &&
+            audioSettled
           ) {
             settle();
           }

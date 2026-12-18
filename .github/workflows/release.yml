@@ -549,7 +549,7 @@ jobs:
           if [[ "$PRERELEASE" == "true" ]]; then
             title="YouGlideTube Beta v${VERSION}"
           else
-            title="YouGlideTube v${VERSION}"
+            title="YouGlideTube v${VERSION} (Stable)"
           fi
 
           # Installed apps read latest.json from releases/latest, which GitHub

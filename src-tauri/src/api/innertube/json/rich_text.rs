@@ -66,6 +66,39 @@ pub fn rich_text(attributed: &Value, own_video_id: Option<&str>) -> Option<RichT
     })
 }
 
+/// Runs-shaped text (`runs` with `navigationEndpoint` per run, as community
+/// posts carry it) read into [`RichText`]; attributed text goes through
+/// [`rich_text`] instead. Offsets count UTF-16 code units.
+#[must_use]
+pub fn rich_text_from_runs(value: &Value) -> Option<RichText> {
+    if value["content"].is_string() {
+        return rich_text(value, None);
+    }
+    let runs = value["runs"].as_array()?;
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for run in runs {
+        let piece = run["text"].as_str().or_else(|| run["content"].as_str())?;
+        let start = text.encode_utf16().count();
+        let length = piece.encode_utf16().count();
+        if length > 0 {
+            if let Some(target) = target(&run["navigationEndpoint"], None) {
+                spans.push(RichSpan {
+                    start,
+                    length,
+                    target,
+                });
+            }
+        }
+        text.push_str(piece);
+    }
+    (!text.is_empty()).then_some(RichText {
+        text,
+        spans,
+        emojis: Vec::new(),
+    })
+}
+
 fn run_range(run: &Value) -> Option<(usize, usize)> {
     Some((
         usize::try_from(run["startIndex"].as_u64()?).ok()?,
@@ -91,9 +124,13 @@ fn target(command: &Value, own_video_id: Option<&str>) -> Option<RichTarget> {
             .as_str()
             .and_then(|url| url.strip_prefix("/hashtag/"))
         {
-            return Some(RichTarget::Hashtag {
-                tag: format!("#{tag}"),
-            });
+            // The tag arrives percent-encoded for non-ASCII hashtags.
+            let tag = percent_decode(tag.trim_end_matches('/'));
+            if !tag.is_empty() {
+                return Some(RichTarget::Hashtag {
+                    tag: format!("#{tag}"),
+                });
+            }
         }
         if let Some(playlist_id) = browse_id.strip_prefix("VL") {
             return Some(RichTarget::Playlist {
@@ -112,6 +149,28 @@ fn target(command: &Value, own_video_id: Option<&str>) -> Option<RichTarget> {
     Some(RichTarget::Url {
         url: unwrap_redirect(url),
     })
+}
+
+/// A path segment with `%XX` escapes decoded; `+` stays literal, as in a path.
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Some(byte) = std::str::from_utf8(&bytes[index + 1..index + 3])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            out.push(byte);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Outbound links are printed as `youtube.com/redirect?...&q=<target>`; this

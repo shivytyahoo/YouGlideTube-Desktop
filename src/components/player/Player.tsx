@@ -32,6 +32,7 @@ import {
   type DashVideoTrack,
 } from "../../lib/dashVideoTrack";
 import {
+  autoMaxBitrateKbps,
   manifestVideoTracks,
   pickDashStart,
   readMeasuredSpeedKbps,
@@ -126,7 +127,9 @@ import {
 } from "../../lib/windowFullscreen";
 import {
   SOURCE_SWITCH_TIMEOUT_MS,
+  bufferedAheadSeconds,
   hasMediaPlaybackProgressed,
+  shouldReleaseRebufferHold,
   hasSourceSwitchTimedOut,
   shouldEnterMediaBuffering,
 } from "../../lib/mediaBuffering";
@@ -161,6 +164,7 @@ type PlayerProps = {
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onRetry?: () => void;
   onCopyLogs?: () => Promise<boolean> | boolean | void;
+  onSaveLogs?: () => Promise<boolean> | boolean | void;
   onOpenInBrowser?: () => void;
   /** YouTube's category, once known, for the music at normal speed setting. */
   category?: string | null;
@@ -260,14 +264,41 @@ const FULLSCREEN_SETTLE_MS = 120;
  * two extra minutes of 1080p in memory. */
 const BACK_BUFFER_SECONDS = 30;
 
-type DashBufferConfig = { minSeconds: number; maxSeconds: number };
+type DashBufferConfig = {
+  minSeconds: number;
+  maxSeconds: number;
+  startupSeconds: number;
+  rebufferSeconds: number;
+};
 
-/** Buffer targets for one rung, capped by memory rather than by quality. */
+/**
+ * Buffer targets for one rung, capped by memory rather than by quality.
+ * `initialBufferLevel` is the startup cushion (buffer-for-playback): dash.js
+ * holds the first frame until that much media is buffered, as the mobile
+ * player does. The rebuffer cushion is enforced by the player's rebuffer
+ * hold, which dash.js has no equivalent setting for.
+ */
 const dashBufferSettings = (config: DashBufferConfig, bitrateBitsPerSecond: number | null | undefined) => ({
   bufferToKeep: cappedDashBackBufferSeconds(BACK_BUFFER_SECONDS, bitrateBitsPerSecond),
   bufferTimeDefault: cappedDashBufferSeconds(config.minSeconds, bitrateBitsPerSecond),
   bufferTimeAtTopQuality: cappedDashBufferSeconds(config.maxSeconds, bitrateBitsPerSecond),
   bufferTimeAtTopQualityLongForm: cappedDashBufferSeconds(config.maxSeconds, bitrateBitsPerSecond),
+  initialBufferLevel: config.startupSeconds,
+});
+
+/**
+ * Auto's ABR limits: never taller than the portal can show, and never above
+ * what the measured connection carries with headroom. Manual picks clear
+ * both — a locked height is never capped by the window or the estimate.
+ */
+const autoAbrLimits = () => ({
+  limitBitrateByPortal: true,
+  usePixelRatioInLimitBitrateByPortal: true,
+  maxBitrate: { video: autoMaxBitrateKbps(readMeasuredSpeedKbps()) },
+});
+const manualAbrLimits = () => ({
+  limitBitrateByPortal: false,
+  maxBitrate: { video: -1 },
 });
 const PLAYER_LOG_MAX_CHARS = 500;
 
@@ -352,6 +383,7 @@ export const Player: React.FC<PlayerProps> = ({
   onTimeUpdate,
   onRetry,
   onCopyLogs,
+  onSaveLogs,
   onOpenInBrowser,
   category,
   overlay,
@@ -366,6 +398,9 @@ export const Player: React.FC<PlayerProps> = ({
   loudnessDb,
 }) => {
   const [activeQualityLabel, setActiveQualityLabel] = useState<string | null>(null);
+  // The representation actually playing, for surfaces (the HDR badge) that
+  // must describe the picture, not the row the viewer selected.
+  const [activeRepresentation, setActiveRepresentation] = useState<{ id: string; height?: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -386,6 +421,10 @@ export const Player: React.FC<PlayerProps> = ({
   const qualitySwitchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaBufferingRef = useRef(false);
   const bufferingStartedAtRef = useRef<number | null>(null);
+  // A mid-playback starvation holds the element paused until the rebuffer
+  // cushion rebuilds, instead of micro-resuming into the next stall.
+  const rebufferHoldRef = useRef(false);
+  const rebufferHoldSinceRef = useRef<number | null>(null);
   // Stall watchdog / source-fallback bookkeeping.
   const waitingSinceRef = useRef<number | null>(null);
   const stallCountRef = useRef(0);
@@ -632,6 +671,22 @@ export const Player: React.FC<PlayerProps> = ({
   }, [qualities, selectedQualityId, supportedQualities]);
   const dashStartChoiceRef = useRef<StreamVariant | null>(null);
   dashStartChoiceRef.current = selectedQualityId && selectedQualityId !== "auto" ? selectedQuality : null;
+  const selectedQualityIdRef = useRef(selectedQualityId);
+  selectedQualityIdRef.current = selectedQualityId;
+  const noteActiveRepresentation = useCallback((representation: DashRepresentationInfo | null | undefined) => {
+    if (!representation) return;
+    if (representation.id) {
+      const id = String(representation.id);
+      setActiveRepresentation((previous) =>
+        previous?.id === id ? previous : { id, height: representation.height },
+      );
+    }
+    if (representation.height) {
+      setActiveQualityLabel(representationLabel(representation, supportedQualitiesRef.current));
+    }
+  }, []);
+  const noteActiveRepresentationRef = useRef(noteActiveRepresentation);
+  noteActiveRepresentationRef.current = noteActiveRepresentation;
 
   const selectedAudioTrack = audioTracks.find((track) => track.id === selectedAudioTrackId)
     || audioTracks.find((track) => track.isDefault)
@@ -647,6 +702,18 @@ export const Player: React.FC<PlayerProps> = ({
   // the src is video-only while the selected row has audio, deriving this
   // from the row would hard-mute nothing and play silently.
   const srcQuality = src ? qualities.find((quality) => quality.localUrl === src) : undefined;
+  // The HDR badge describes the playing representation. In DASH that is the
+  // representation dash.js last rendered — in Auto it can differ from the
+  // selected row for as long as ABR takes to get there.
+  const activeVariant: StreamVariant | null = isDashPlayback
+    ? activeRepresentation
+      ? qualities.find((quality) => quality.id === activeRepresentation.id) ??
+        ({
+          id: activeRepresentation.id,
+          isHdr: activeQualityLabel?.includes("HDR") ?? false,
+        } as StreamVariant)
+      : null
+    : srcQuality ?? selectedQuality;
   const srcNeedsExternalAudio = srcQuality ? !srcQuality.hasAudio : !!selectedQuality && !selectedQuality.hasAudio;
   const usesExternalAudio =
     !!selectedAudioTrack?.localUrl &&
@@ -755,9 +822,9 @@ export const Player: React.FC<PlayerProps> = ({
       const currentRep = player.getCurrentRepresentationForType("video");
       const autoTrack = pickAutoVideoTrack(
         videoTracks,
-        useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "H.264",
+        useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto",
         effectiveFallbackCodec(
-          useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "H.264",
+          useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto",
           useAppSettingsStore.getState().values[SETTINGS.FALLBACK_VIDEO_CODEC] ?? "Auto",
         ),
       );
@@ -772,6 +839,7 @@ export const Player: React.FC<PlayerProps> = ({
               video: true,
               audio: false,
             },
+            ...autoAbrLimits(),
           },
         },
       });
@@ -780,9 +848,7 @@ export const Player: React.FC<PlayerProps> = ({
         autoTrack: autoTrack?.id,
       });
 
-      if (currentRep && currentRep.height) {
-        setActiveQualityLabel(representationLabel(currentRep, supportedQualitiesRef.current));
-      }
+      noteActiveRepresentation(currentRep);
       return;
     }
 
@@ -817,12 +883,11 @@ export const Player: React.FC<PlayerProps> = ({
               video: false,
               audio: false,
             },
+            ...manualAbrLimits(),
           },
         },
       });
-      if (currentRepresentation.height) {
-        setActiveQualityLabel(representationLabel(currentRepresentation, supportedQualitiesRef.current));
-      }
+      noteActiveRepresentation(currentRepresentation);
       logPlayerEvent("dash-quality-already-selected", {
         targetRepresentationId: targetRepresentation.id,
       });
@@ -860,6 +925,7 @@ export const Player: React.FC<PlayerProps> = ({
               video: false,
               audio: false,
             },
+            ...manualAbrLimits(),
           },
           buffer: dashBufferSettings(
             bufferConfig,
@@ -891,7 +957,7 @@ export const Player: React.FC<PlayerProps> = ({
       targetMimeType: targetRepresentation.mimeType,
       switchTime: video.currentTime,
     });
-  }, [bufferConfig, logPlayerEvent, selectedQuality, selectedQualityId]);
+  }, [bufferConfig, logPlayerEvent, noteActiveRepresentation, selectedQuality, selectedQualityId]);
   const applyDashQualitySelectionRef = useRef(applyDashQualitySelection);
 
   // Re-resolving would fetch the same codec and fail again, then wait out a source switch.
@@ -1183,14 +1249,7 @@ export const Player: React.FC<PlayerProps> = ({
       const sinceSeek = lastSeekAtRef.current ? Date.now() - lastSeekAtRef.current : Infinity;
       if (sinceSeek < 12000) return;
 
-      let bufferedAhead = 0;
-      const t = video.currentTime;
-      for (let i = 0; i < video.buffered.length; i += 1) {
-        if (video.buffered.start(i) <= t && t <= video.buffered.end(i) + 0.25) {
-          bufferedAhead = Math.max(0, video.buffered.end(i) - t);
-          break;
-        }
-      }
+      const bufferedAhead = bufferedAheadSeconds(video.buffered, video.currentTime);
 
       const waitingSince = waitingSinceRef.current;
       // Startup gets a much longer leash than a mid-playback stall: live
@@ -1362,6 +1421,9 @@ export const Player: React.FC<PlayerProps> = ({
   const setPlaybackDesired = useCallback((shouldPlay: boolean) => {
     const video = videoRef.current;
     const audio = audioRef.current;
+    // An explicit play/pause decision ends any rebuffer hold either way.
+    rebufferHoldRef.current = false;
+    rebufferHoldSinceRef.current = null;
     desiredPlayingRef.current = shouldPlay;
     setIsPlaying(shouldPlay);
 
@@ -1384,7 +1446,9 @@ export const Player: React.FC<PlayerProps> = ({
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     userPressedPlayRef.current = true;
-    setPlaybackDesired(video ? video.paused : !isPlaying);
+    // During a rebuffer hold the element is paused but playback is desired,
+    // so the toggle must read the desired state, not the element's.
+    setPlaybackDesired(rebufferHoldRef.current ? !isPlaying : video ? video.paused : !isPlaying);
     revealControls();
   }, [isPlaying, revealControls, setPlaybackDesired]);
 
@@ -1775,6 +1839,8 @@ export const Player: React.FC<PlayerProps> = ({
     dashReadyRef.current = false;
     decodeFallbackPendingRef.current = false;
     dashStartFamilyRef.current = null;
+    setActiveRepresentation(null);
+    setActiveQualityLabel(null);
     const player = dashjs.MediaPlayer().create() as unknown as DashPlayerController;
     if (dashProxyPrefix) {
       player.extend?.("RequestModifier", () => ({
@@ -1792,8 +1858,8 @@ export const Player: React.FC<PlayerProps> = ({
         capabilities: {
           useMediaCapabilitiesApi: false,
         },
-        // Its default picks the set with the fewest bits per pixel, usually AV1, however the
-        // manifest is ordered. The first set is H.264, the one every platform decodes.
+        // Only a fallback until the manifest lands: pickDashStart then names
+        // the lightest decodable set (or the locked row's set) explicitly.
         selectionModeForInitialTrack: "firstTrack",
         // dash.js otherwise keeps these in localStorage, which every profile shares.
         lastBitrateCachingInfo: { enabled: false },
@@ -1803,6 +1869,7 @@ export const Player: React.FC<PlayerProps> = ({
             video: false,
             audio: false,
           },
+          ...(selectedQualityIdRef.current === "auto" ? autoAbrLimits() : manualAbrLimits()),
         },
         buffer: {
           fastSwitchEnabled: fastQualitySwitchEnabled(),
@@ -1829,9 +1896,9 @@ export const Player: React.FC<PlayerProps> = ({
           useCodecHealthStore.getState().failures,
           usePlayerStore.getState().currentVideo?.id,
         ),
-        preferredCodec: useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "H.264",
+        preferredCodec: useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto",
         fallbackCodec: effectiveFallbackCodec(
-          useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "H.264",
+          useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto",
           useAppSettingsStore.getState().values[SETTINGS.FALLBACK_VIDEO_CODEC] ?? "Auto",
         ),
         speedKbps,
@@ -1869,9 +1936,7 @@ export const Player: React.FC<PlayerProps> = ({
           streaming: { buffer: dashBufferSettings(bufferConfig, currentRep.bandwidth) },
         });
       }
-      if (currentRep && currentRep.height) {
-        setActiveQualityLabel(representationLabel(currentRep, supportedQualitiesRef.current));
-      }
+      noteActiveRepresentationRef.current(currentRep);
       setPendingQualitySwitch(null);
 
       if (snapshot && video.currentTime < Math.max(1, snapshot.fromTime - 2)) {
@@ -1974,14 +2039,21 @@ export const Player: React.FC<PlayerProps> = ({
         fireRetrySourceRef.current("dash:no-audio-track");
       }
 
-      const currentRep = player.getCurrentRepresentationForType("video");
-      if (currentRep && currentRep.height) {
-        setActiveQualityLabel(representationLabel(currentRep, supportedQualitiesRef.current));
-      }
+      noteActiveRepresentationRef.current(player.getCurrentRepresentationForType("video"));
     };
 
+    const onFragmentLoadingCompleted = (event: unknown) => {
+      recordVideoSegmentSpeed(event);
+      // The Auto ceiling follows the evidence: each landed segment refreshes
+      // the smoothed throughput it is derived from. A manual lock is never
+      // capped, so its ceiling stays cleared.
+      if (selectedQualityIdRef.current !== "auto") return;
+      player.updateSettings({
+        streaming: { abr: { maxBitrate: { video: autoMaxBitrateKbps(readMeasuredSpeedKbps()) } } },
+      });
+    };
     player.on(dashEvents.MANIFEST_LOADED, onManifestLoaded);
-    player.on(dashEvents.FRAGMENT_LOADING_COMPLETED, recordVideoSegmentSpeed);
+    player.on(dashEvents.FRAGMENT_LOADING_COMPLETED, onFragmentLoadingCompleted);
     player.on(dashEvents.PLAYBACK_WAITING, onPlaybackWaiting);
     player.on(dashEvents.BUFFER_LEVEL_STATE_CHANGED, onBufferStateChanged);
     player.on(dashEvents.QUALITY_CHANGE_REQUESTED, onQualityChangeRequested);
@@ -2000,7 +2072,7 @@ export const Player: React.FC<PlayerProps> = ({
     return () => {
       dashReadyRef.current = false;
       player.off(dashEvents.MANIFEST_LOADED, onManifestLoaded);
-      player.off(dashEvents.FRAGMENT_LOADING_COMPLETED, recordVideoSegmentSpeed);
+      player.off(dashEvents.FRAGMENT_LOADING_COMPLETED, onFragmentLoadingCompleted);
       player.off(dashEvents.PLAYBACK_WAITING, onPlaybackWaiting);
       player.off(dashEvents.BUFFER_LEVEL_STATE_CHANGED, onBufferStateChanged);
       player.off(dashEvents.QUALITY_CHANGE_REQUESTED, onQualityChangeRequested);
@@ -2174,6 +2246,22 @@ export const Player: React.FC<PlayerProps> = ({
       setIsBuffering(true);
       if (waitingSinceRef.current === null) waitingSinceRef.current = Date.now();
       stallCountRef.current += 1;
+      // The rebuffer cushion (buffer-for-playback-after-rebuffer): once
+      // playback has started, a starvation holds the element paused until
+      // that much media is buffered again, rather than resuming on the
+      // first frame and stalling again a second later. Startup is the
+      // startup cushion's job, and a live edge must not be held back.
+      if (
+        playbackStartAtRef.current !== null &&
+        !isLive &&
+        desiredPlayingRef.current &&
+        !rebufferHoldRef.current
+      ) {
+        rebufferHoldRef.current = true;
+        rebufferHoldSinceRef.current = Date.now();
+        logPlayerEvent("rebuffer-hold-started", { readyState: video.readyState });
+        video.pause();
+      }
       if (usesExternalAudio) {
         // Record the pause as a hold so the drift policy agrees with the event
         // path and releases it through its resume rules.
@@ -2198,6 +2286,9 @@ export const Player: React.FC<PlayerProps> = ({
       });
     };
     const resumeExternalAudio = (eventName: string) => {
+      // canplay fires while the rebuffer hold keeps the element paused; the
+      // spinner and the external-audio hold stay until the cushion releases.
+      if (rebufferHoldRef.current) return;
       clearMediaBuffering();
       waitingSinceRef.current = null;
       if (playbackStartAtRef.current === null) playbackStartAtRef.current = Date.now();
@@ -2230,6 +2321,8 @@ export const Player: React.FC<PlayerProps> = ({
     const onVideoPlaying = () => resumeExternalAudio("html-video-playing");
     const onVideoSeeking = () => {
       lastSeekAtRef.current = Date.now();
+      rebufferHoldRef.current = false;
+      rebufferHoldSinceRef.current = null;
       clearMediaBuffering();
       waitingSinceRef.current = null;
       stallCountRef.current = 0;
@@ -2255,6 +2348,8 @@ export const Player: React.FC<PlayerProps> = ({
       }
     };
     const onVideoError = () => {
+      rebufferHoldRef.current = false;
+      rebufferHoldSinceRef.current = null;
       clearMediaBuffering();
       const code = video.error?.code;
       logPlayerEvent("html-video-error", {
@@ -2286,12 +2381,43 @@ export const Player: React.FC<PlayerProps> = ({
     };
   }, [
     clearMediaBuffering,
+    isLive,
     logPlayerEvent,
     playbackRate,
     realignExternalAudioClock,
     resumeExternalAudioPlayback,
     usesExternalAudio,
   ]);
+
+  // Release the rebuffer hold once the cushion has rebuilt (or the tail is
+  // fully buffered, or the hold has run its maximum). The playing event
+  // then clears the spinner and resumes any external audio in sync.
+  useEffect(() => {
+    if (!isBuffering) return;
+    const interval = window.setInterval(() => {
+      if (!rebufferHoldRef.current) return;
+      const video = videoRef.current;
+      if (!video) return;
+      if (!desiredPlayingRef.current || video.ended) {
+        rebufferHoldRef.current = false;
+        rebufferHoldSinceRef.current = null;
+        return;
+      }
+      const ahead = bufferedAheadSeconds(video.buffered, video.currentTime);
+      const release = shouldReleaseRebufferHold({
+        bufferedAhead: ahead,
+        rebufferSeconds: bufferConfig.rebufferSeconds,
+        heldMs: Date.now() - (rebufferHoldSinceRef.current ?? Date.now()),
+        remainingSeconds: Number.isFinite(video.duration) ? video.duration - video.currentTime : null,
+      });
+      if (!release) return;
+      rebufferHoldRef.current = false;
+      rebufferHoldSinceRef.current = null;
+      logPlayerEventRef.current("rebuffer-hold-released", { bufferedAhead: ahead });
+      void video.play().catch(() => {});
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [bufferConfig.rebufferSeconds, isBuffering]);
 
   useEffect(() => {
     if (lastMediaIdentityRef.current === mediaIdentity) return;
@@ -2306,6 +2432,8 @@ export const Player: React.FC<PlayerProps> = ({
     lastMediaIdentityRef.current = mediaIdentity;
     // A new source gets its own failure report; a re-resolve keeps the mode.
     retrySourceFiredRef.current = false;
+    rebufferHoldRef.current = false;
+    rebufferHoldSinceRef.current = null;
 
     clearMediaBuffering();
     videoProgressSampleRef.current = null;
@@ -2367,6 +2495,8 @@ export const Player: React.FC<PlayerProps> = ({
     }
 
     desiredPlayingRef.current = isPlaying;
+    // The rebuffer hold owns the element until its cushion rebuilds.
+    if (rebufferHoldRef.current && isPlaying) return;
     if (isPlaying && (isDashPlayback || isHlsPlayback || src) && !error) {
       void video.play().catch((cause) => {
         if ((cause as DOMException | null)?.name === "AbortError") return;
@@ -2847,6 +2977,9 @@ export const Player: React.FC<PlayerProps> = ({
           setIsPlaying(true);
         }}
         onPause={() => {
+          // The rebuffer hold paused the element on purpose: the spinner
+          // stays and playback remains desired until the cushion releases.
+          if (rebufferHoldRef.current) return;
           const video = videoRef.current;
           clearMediaBuffering();
           waitingSinceRef.current = null;
@@ -2915,7 +3048,7 @@ export const Player: React.FC<PlayerProps> = ({
           onUnavailable={onSphericalUnavailable}
         />
       )}
-      <HdrBadge variant={selectedQuality} playing={isPlaying} enabled={showHdrBadge} className="left-3 top-3" />
+      <HdrBadge variant={activeVariant} playing={isPlaying} enabled={showHdrBadge} className="left-3 top-3" />
 
       {usesExternalAudio && selectedAudioTrack?.localUrl && (
         <audio
@@ -3022,6 +3155,7 @@ export const Player: React.FC<PlayerProps> = ({
               error={errorInfo}
               onRetry={onRetry}
               onCopyLogs={onCopyLogs}
+              onSaveLogs={onSaveLogs}
               onOpenInBrowser={onOpenInBrowser}
               onSignIn={onSignIn}
               upcomingAction={

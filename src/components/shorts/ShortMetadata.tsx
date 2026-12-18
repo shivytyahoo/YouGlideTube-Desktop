@@ -37,7 +37,7 @@ export function ShortMetadata({
   const channelName = short.channelName.trim() || details?.channelName || "Unknown channel";
   const viewText = formatCount(short.viewCountText ?? details?.viewCountText);
   const viewStatText = viewText ? `${viewText} views` : null;
-  const openChannel = () => short.channelId && navigate(`/channel/${short.channelId}`);
+  const openChannel = () => channelId && navigate(`/channel/${channelId}`);
   // The reel overlay names the sound it plays under; without one the pill
   // falls back to the channel's own audio, as before.
   const soundTitle = short.soundTitle?.trim()
@@ -106,18 +106,26 @@ export function ShortMetadata({
         </span>
       )}
 
-      {details?.aiDisclosure && (
-        <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-chrome-black/60 px-2.5 py-1 text-xs font-medium text-chrome-neutral-300">
+      {(details?.aiDisclosure || short.isAiDisclosed) && (
+        <button
+          type="button"
+          onClick={onOpenDescription}
+          className="inline-flex w-fit items-center gap-1.5 rounded-full bg-chrome-black/60 px-2.5 py-1 text-xs font-medium text-chrome-neutral-300 transition-colors hover:bg-chrome-black/80 hover:text-chrome-white"
+        >
           <Info className="h-3.5 w-3.5 shrink-0" />
-          <span>{details.aiDisclosure.label}</span>
-        </span>
+          <span>{details?.aiDisclosure?.label ?? getString("description_ai_heading")}</span>
+        </button>
       )}
 
-      {details?.autoDubbedDisclosure && (
-        <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-chrome-black/60 px-2.5 py-1 text-xs font-medium text-chrome-neutral-300">
+      {(details?.autoDubbedDisclosure || short.isAutoDubbedDisclosed) && (
+        <button
+          type="button"
+          onClick={onOpenDescription}
+          className="inline-flex w-fit items-center gap-1.5 rounded-full bg-chrome-black/60 px-2.5 py-1 text-xs font-medium text-chrome-neutral-300 transition-colors hover:bg-chrome-black/80 hover:text-chrome-white"
+        >
           <Info className="h-3.5 w-3.5 shrink-0" />
-          <span>{details.autoDubbedDisclosure.label}</span>
-        </span>
+          <span>{details?.autoDubbedDisclosure?.label ?? getString("auto_dubbed_audio")}</span>
+        </button>
       )}
 
       {short.linkedVideoId && (
@@ -136,28 +144,16 @@ export function ShortMetadata({
         </button>
       )}
 
-      {short.soundAudioVideoId ? (
-        <button
-          type="button"
-          onClick={() => {
-            prefetchStreamInfo(short.soundAudioVideoId!);
-            navigate(`/shorts/${short.soundAudioVideoId}`);
-          }}
-          className="inline-flex w-fit items-center gap-2 rounded-full bg-chrome-black/60 px-3 py-1.5 text-xs text-chrome-neutral-300 transition-colors duration-200 ease-out hover:bg-chrome-black/80 hover:text-chrome-white"
-        >
-          <Music2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="max-w-[220px] truncate lg:max-w-[240px]">
-            {soundTitle}
-          </span>
-        </button>
-      ) : (
-        <div className="inline-flex w-fit items-center gap-2 rounded-full bg-chrome-black/60 px-3 py-1.5 text-xs text-chrome-neutral-300">
-          <Music2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="max-w-[220px] truncate lg:max-w-[240px]">
-            {soundTitle}
-          </span>
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={() => navigate(`/search?q=${encodeURIComponent(soundTitle)}`)}
+        className="inline-flex w-fit items-center gap-2 rounded-full bg-chrome-black/60 px-3 py-1.5 text-xs text-chrome-neutral-300 transition-colors duration-200 ease-out hover:bg-chrome-black/80 hover:text-chrome-white"
+      >
+        <Music2 className="h-3.5 w-3.5 shrink-0" />
+        <span className="max-w-[220px] truncate lg:max-w-[240px]">
+          {soundTitle}
+        </span>
+      </button>
     </div>
   );
 }

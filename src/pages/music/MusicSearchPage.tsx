@@ -24,10 +24,20 @@ import type { SongItem, YTItem } from "../../types/music";
  * sections once a query runs, and a flat filtered list under a chip.
  */
 export default function MusicSearchPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get("q") ?? undefined;
   const navigate = useNavigate();
   const search = useMusicSearch(initialQuery);
+  // The running query lives in the URL, so Back, refresh and the top bar
+  // all show the search on screen.
+  useEffect(() => {
+    const param = searchParams.get("q") ?? "";
+    if (search.query && param !== search.query) {
+      setSearchParams({ q: search.query });
+    } else if (!search.query && param && !search.isSearching) {
+      setSearchParams({});
+    }
+  }, [search.query, search.isSearching, searchParams, setSearchParams]);
   const moods = useMusicMoods();
   const playQueue = useMusicPlayerStore((s) => s.playQueue);
   const showToast = useUiStore((s) => s.showToast);

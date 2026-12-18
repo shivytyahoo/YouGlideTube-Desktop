@@ -352,19 +352,29 @@ struct RequestHead {
     // Path + query as received.
     target: String,
     range: Option<String>,
+    /// The client asked for (or HTTP/1.1 defaults to) a reusable connection.
+    keep_alive: bool,
+    /// A request body follows the head; it is never drained, so the
+    /// connection cannot be reused for a next request.
+    has_body: bool,
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-// Returns the parsed head plus any body bytes already read past the header
-// terminator (so a POST body can be drained by the caller).
-async fn read_request_head(socket: &mut TcpStream) -> std::io::Result<Option<RequestHead>> {
-    let mut buf = Vec::with_capacity(2048);
+/// Reads one request head, keeping any bytes read past its terminator in
+/// `leftover` for the next request on a kept-alive connection. `None` is a
+/// clean close between requests (or a head too large to be one).
+async fn read_request_head(
+    socket: &mut TcpStream,
+    leftover: &mut Vec<u8>,
+) -> std::io::Result<Option<RequestHead>> {
+    let mut buf = std::mem::take(leftover);
     let mut tmp = [0u8; 4096];
     loop {
         if let Some(end) = find_header_end(&buf) {
+            *leftover = buf.split_off(end + 4);
             return Ok(parse_head(&buf[..end]));
         }
         if buf.len() > MAX_HEADER_BYTES {
@@ -372,7 +382,14 @@ async fn read_request_head(socket: &mut TcpStream) -> std::io::Result<Option<Req
         }
         let n = socket.read(&mut tmp).await?;
         if n == 0 {
-            return Ok(parse_head(&buf));
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            let mut head = parse_head(&buf);
+            if let Some(head) = &mut head {
+                head.keep_alive = false;
+            }
+            return Ok(head);
         }
         buf.extend_from_slice(&tmp[..n]);
     }
@@ -385,19 +402,41 @@ fn parse_head(bytes: &[u8]) -> Option<RequestHead> {
     let mut parts = request_line.split_whitespace();
     let method = parts.next()?.to_string();
     let target = parts.next()?.to_string();
+    let version = parts.next().unwrap_or("HTTP/1.0");
 
     let mut range = None;
+    let mut connection = String::new();
+    let mut has_body = false;
     for line in lines {
-        if let Some((name, value)) = line.split_once(':')
-            && name.trim().eq_ignore_ascii_case("range")
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if name.trim().eq_ignore_ascii_case("range") {
+            range = Some(value.to_string());
+        } else if name.trim().eq_ignore_ascii_case("connection") {
+            connection = value.to_ascii_lowercase();
+        } else if name.trim().eq_ignore_ascii_case("transfer-encoding") {
+            has_body = true;
+        } else if name.trim().eq_ignore_ascii_case("content-length")
+            && value.parse::<u64>().is_ok_and(|length| length > 0)
         {
-            range = Some(value.trim().to_string());
+            has_body = true;
         }
     }
+    let keep_alive = if connection.contains("close") {
+        false
+    } else if connection.contains("keep-alive") {
+        true
+    } else {
+        version.eq_ignore_ascii_case("HTTP/1.1")
+    };
     Some(RequestHead {
         method,
         target,
         range,
+        keep_alive,
+        has_body,
     })
 }
 
@@ -405,58 +444,75 @@ fn parse_head(bytes: &[u8]) -> Option<RequestHead> {
 // Response writers
 // ---------------------------------------------------------------------------
 
+fn connection_header(keep_alive: bool) -> &'static str {
+    if keep_alive {
+        "Connection: keep-alive\r\n"
+    } else {
+        "Connection: close\r\n"
+    }
+}
+
+/// Every writer returns whether the response was written whole, which is
+/// what decides whether the socket may serve the next request. A response
+/// cut short (a truncated relay) must close: the client reads the missing
+/// bytes as the failure they are instead of parsing them as a new response.
 async fn write_status_only(
     socket: &mut TcpStream,
     status: u16,
     reason: &str,
     body: &str,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     let headers = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n{CORS_HEADERS}Connection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n{CORS_HEADERS}{}\r\n",
+        body.len(),
+        connection_header(keep_alive)
     );
     socket.write_all(headers.as_bytes()).await?;
     socket.write_all(body.as_bytes()).await?;
-    Ok(())
+    Ok(true)
 }
 
-async fn write_options(socket: &mut TcpStream) -> std::io::Result<()> {
+async fn write_options(socket: &mut TcpStream, keep_alive: bool) -> std::io::Result<bool> {
     let headers = format!(
-        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n{CORS_HEADERS}Access-Control-Max-Age: 600\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n{CORS_HEADERS}Access-Control-Max-Age: 600\r\n{}\r\n",
+        connection_header(keep_alive)
     );
-    socket.write_all(headers.as_bytes()).await
+    socket.write_all(headers.as_bytes()).await?;
+    Ok(true)
 }
 
-// Write a complete in-memory body (200/inline/SABR segment).
-//
-// Every response this server writes closes the connection: `handle_connection`
-// serves exactly one request per socket. Saying anything else — or saying
-// nothing, which HTTP/1.1 reads as keep-alive — leaves the client holding a
-// connection that is already gone, and GStreamer's HTTP source (WebKitGTK's
-// media stack) reacts to that mid-stream by stalling rather than reconnecting.
+// Write a complete in-memory body (200/inline/SABR segment). The body is
+// length-delimited, so the connection can stay open for the next segment:
+// one localhost TCP connection per segment was pure handshake latency, and
+// GStreamer's HTTP source (WebKitGTK's media stack) stalls mid-stream on a
+// connection that vanishes under a keep-alive it was promised.
 async fn write_full_body(
     socket: &mut TcpStream,
     content_type: &str,
     cache_control: &str,
     body: &[u8],
     head_only: bool,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: {cache_control}\r\nConnection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: {cache_control}\r\n{}\r\n",
+        body.len(),
+        connection_header(keep_alive)
     );
     socket.write_all(headers.as_bytes()).await?;
     if !head_only {
         socket.write_all(body).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 async fn write_cached_response(
     socket: &mut TcpStream,
     cached: &CachedResponse,
     head_only: bool,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     let mut response_headers = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n",
         cached.status_code,
@@ -469,13 +525,15 @@ async fn write_cached_response(
     }
     response_headers.push_str(&format!("Accept-Ranges: {}\r\n", cached.accept_ranges));
     response_headers.push_str(CORS_HEADERS);
-    response_headers.push_str("Cache-Control: private, max-age=1800\r\nConnection: close\r\n\r\n");
+    response_headers.push_str("Cache-Control: private, max-age=1800\r\n");
+    response_headers.push_str(connection_header(keep_alive));
+    response_headers.push_str("\r\n");
 
     socket.write_all(response_headers.as_bytes()).await?;
     if !head_only {
         socket.write_all(&cached.body).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------
@@ -520,33 +578,88 @@ pub async fn start_proxy_server(manager: StreamingManager, std_listener: std::ne
     }
 }
 
+/// How long a kept-alive socket may sit idle between requests before the
+/// proxy closes it. Segments arrive seconds apart; a minute is generous
+/// without holding sockets for a player that has gone away.
+const KEEP_ALIVE_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 async fn handle_connection(
     mut socket: TcpStream,
     manager: StreamingManager,
     client: reqwest::Client,
 ) -> std::io::Result<()> {
-    let Some(head) = read_request_head(&mut socket).await? else {
-        write_status_only(&mut socket, 400, "Bad Request", "Malformed request").await?;
-        return Ok(());
-    };
+    let _ = socket.set_nodelay(true);
+    let mut leftover = Vec::new();
+    let mut first = true;
+    loop {
+        let head = if first {
+            read_request_head(&mut socket, &mut leftover).await?
+        } else {
+            match tokio::time::timeout(
+                KEEP_ALIVE_IDLE_TIMEOUT,
+                read_request_head(&mut socket, &mut leftover),
+            )
+            .await
+            {
+                Ok(head) => head?,
+                Err(_) => return Ok(()),
+            }
+        };
+        let Some(head) = head else {
+            if first {
+                write_status_only(&mut socket, 400, "Bad Request", "Malformed request", false)
+                    .await?;
+            }
+            return Ok(());
+        };
+        first = false;
+        // Reuse needs a client that wants it, no undrained request body,
+        // and a method whose response is delimited by length or chunking.
+        let method = head.method.to_ascii_uppercase();
+        let keep_alive = head.keep_alive
+            && !head.has_body
+            && matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS");
+        let completed =
+            handle_one_request(&mut socket, &manager, &client, &head, keep_alive).await?;
+        if !keep_alive || !completed {
+            return Ok(());
+        }
+    }
+}
 
+/// Serves one request; `true` when the response was written whole and the
+/// socket may serve the next request on it.
+async fn handle_one_request(
+    socket: &mut TcpStream,
+    manager: &StreamingManager,
+    client: &reqwest::Client,
+    head: &RequestHead,
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     let method = head.method.to_ascii_uppercase();
     if method == "OPTIONS" {
-        return write_options(&mut socket).await;
+        return write_options(socket, keep_alive).await;
     }
     // POST is permitted for the in-page extraction sink (`/ytresult`); media
     // routes ignore the body and behave as GET.
     if method != "GET" && method != "HEAD" && method != "POST" {
-        write_status_only(&mut socket, 405, "Method Not Allowed", "Unsupported method").await?;
-        return Ok(());
+        write_status_only(
+            socket,
+            405,
+            "Method Not Allowed",
+            "Unsupported method",
+            keep_alive,
+        )
+        .await?;
+        return Ok(true);
     }
     let head_only = method == "HEAD";
 
     let request_url = match reqwest::Url::parse(&format!("http://localhost{}", head.target)) {
         Ok(url) => url,
         Err(_) => {
-            write_status_only(&mut socket, 400, "Bad Request", "Bad request target").await?;
-            return Ok(());
+            write_status_only(socket, 400, "Bad Request", "Bad request target", keep_alive).await?;
+            return Ok(true);
         }
     };
     let path = request_url.path().to_string();
@@ -560,11 +673,12 @@ async fn handle_connection(
             crate::api::innertube::core::webview_nsig::SOLVE_PAGE_HTML
         };
         return write_full_body(
-            &mut socket,
+            socket,
             "text/html; charset=utf-8",
             "no-store",
             page.as_bytes(),
             head_only,
+            keep_alive,
         )
         .await;
     }
@@ -576,15 +690,18 @@ async fn handle_connection(
         return match crate::api::innertube::core::webview_pot::cached_challenge_json() {
             Some(json) => {
                 write_full_body(
-                    &mut socket,
+                    socket,
                     "application/json; charset=utf-8",
                     "no-store",
                     json.as_bytes(),
                     head_only,
+                    keep_alive,
                 )
                 .await
             }
-            None => write_status_only(&mut socket, 404, "Not Found", "No challenge cached").await,
+            None => {
+                write_status_only(socket, 404, "Not Found", "No challenge cached", keep_alive).await
+            }
         };
     }
     if path == "/nsolve/player.js" {
@@ -599,15 +716,16 @@ async fn handle_connection(
         return match body {
             Some(body) => {
                 write_full_body(
-                    &mut socket,
+                    socket,
                     "text/javascript; charset=utf-8",
                     "no-store",
                     &body,
                     head_only,
+                    keep_alive,
                 )
                 .await
             }
-            None => write_status_only(&mut socket, 404, "Not Found", "No such player").await,
+            None => write_status_only(socket, 404, "Not Found", "No such player", keep_alive).await,
         };
     }
     if path == crate::api::innertube::core::hidden_webview::RESULT_PATH {
@@ -617,10 +735,18 @@ async fn handle_connection(
                 .map(|(key, value)| (key.into_owned(), value.into_owned()))
                 .collect(),
         );
-        return write_full_body(&mut socket, "text/plain", "no-store", b"ok", head_only).await;
+        return write_full_body(
+            socket,
+            "text/plain",
+            "no-store",
+            b"ok",
+            head_only,
+            keep_alive,
+        )
+        .await;
     }
     if path.starts_with("/sabr/") {
-        return handle_sabr_route(&mut socket, &manager, &path, head_only).await;
+        return handle_sabr_route(socket, manager, &path, head_only, keep_alive).await;
     }
 
     if let Some(token) = path.strip_prefix("/img/") {
@@ -629,8 +755,15 @@ async fn handle_connection(
             .find_map(|(key, value)| (key == "u").then(|| value.into_owned()))
             .unwrap_or_default();
         let Some(target_url) = super::images::image_route_target(token, &url) else {
-            write_status_only(&mut socket, 403, "Forbidden", "Image URL not allowed").await?;
-            return Ok(());
+            write_status_only(
+                socket,
+                403,
+                "Forbidden",
+                "Image URL not allowed",
+                keep_alive,
+            )
+            .await?;
+            return Ok(true);
         };
         let session = StreamSession {
             kind: StreamSessionKind::Remote {
@@ -643,14 +776,15 @@ async fn handle_connection(
             video_id: None,
         };
         return relay_remote(
-            &mut socket,
-            &client,
-            &manager,
+            socket,
+            client,
+            manager,
             &session,
             &target_url,
             head.range.as_deref(),
             &path,
             head_only,
+            keep_alive,
         )
         .await;
     }
@@ -664,42 +798,45 @@ async fn handle_connection(
             .find_map(|(key, value)| (key == "url").then(|| value.into_owned()));
         (token.trim_start_matches('/').to_string(), override_url)
     } else {
-        write_status_only(&mut socket, 404, "Not Found", "Unknown proxy route").await?;
-        return Ok(());
+        write_status_only(socket, 404, "Not Found", "Unknown proxy route", keep_alive).await?;
+        return Ok(true);
     };
 
     let session = match manager.get_session(&token) {
         Some(s) => s,
         None => {
             write_status_only(
-                &mut socket,
+                socket,
                 404,
                 "Not Found",
                 "Video stream session not found or expired",
+                keep_alive,
             )
             .await?;
-            return Ok(());
+            return Ok(true);
         }
     };
 
     if let StreamSessionKind::Inline { body } = &session.kind {
         return write_full_body(
-            &mut socket,
+            socket,
             &session.content_type,
             "no-store",
             body,
             head_only,
+            keep_alive,
         )
         .await;
     }
 
     if let StreamSessionKind::Local { path } = &session.kind {
         return relay_local_file(
-            &mut socket,
+            socket,
             path,
             &session.content_type,
             head.range.as_deref(),
             head_only,
+            keep_alive,
         )
         .await;
     }
@@ -710,14 +847,15 @@ async fn handle_connection(
     });
 
     relay_remote(
-        &mut socket,
-        &client,
-        &manager,
+        socket,
+        client,
+        manager,
         &session,
         &target_url,
         head.range.as_deref(),
         &path,
         head_only,
+        keep_alive,
     )
     .await
 }
@@ -776,16 +914,26 @@ async fn relay_local_file(
     content_type: &str,
     client_range: Option<&str>,
     head_only: bool,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     let mut file = match tokio::fs::File::open(path).await {
         Ok(file) => file,
-        Err(_) => return write_status_only(socket, 404, "Not Found", "Local file not found").await,
+        Err(_) => {
+            return write_status_only(socket, 404, "Not Found", "Local file not found", keep_alive)
+                .await;
+        }
     };
     let total = match file.metadata().await {
         Ok(meta) => meta.len(),
         Err(_) => {
-            return write_status_only(socket, 500, "Internal Server Error", "Cannot read file")
-                .await;
+            return write_status_only(
+                socket,
+                500,
+                "Internal Server Error",
+                "Cannot read file",
+                keep_alive,
+            )
+            .await;
         }
     };
 
@@ -794,9 +942,11 @@ async fn relay_local_file(
 
     if is_range && total > 0 && range_start >= total {
         let headers = format!(
-            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n{CORS_HEADERS}Connection: close\r\n\r\n"
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n{CORS_HEADERS}{}\r\n",
+            connection_header(keep_alive)
         );
-        return socket.write_all(headers.as_bytes()).await;
+        socket.write_all(headers.as_bytes()).await?;
+        return Ok(true);
     }
 
     let last_byte = total.saturating_sub(1);
@@ -822,15 +972,18 @@ async fn relay_local_file(
         ));
     }
     headers.push_str(CORS_HEADERS);
-    headers.push_str("Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n");
+    headers.push_str("Cache-Control: private, max-age=3600\r\n");
+    headers.push_str(connection_header(keep_alive));
+    headers.push_str("\r\n");
     socket.write_all(headers.as_bytes()).await?;
 
     if head_only || length == 0 {
-        return Ok(());
+        return Ok(true);
     }
 
     if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-        return Ok(());
+        // Headers promised bytes that will not arrive: close.
+        return Ok(false);
     }
 
     let mut remaining = length;
@@ -843,11 +996,11 @@ async fn relay_local_file(
             Err(_) => break,
         };
         if socket.write_all(&buf[..read]).await.is_err() {
-            return Ok(());
+            return Ok(false);
         }
         remaining -= read as u64;
     }
-    Ok(())
+    Ok(remaining == 0)
 }
 
 /// For testing recovery: with `YOUGLIDETUBE_DEBUG_REFUSE_AFTER_BYTES=N` set, media past
@@ -876,6 +1029,58 @@ async fn on_refused(
     manager.swapper.replace(video_id, url).await
 }
 
+/// A bounded segment range as googlevideo's `range` query parameter, the
+/// mobile player's segment method: the range rides in the URL, so the
+/// upstream connection stays reusable and no Range header is sent. Only
+/// googlevideo honours the parameter — other hosts (artwork, manifests on
+/// other CDNs) keep the header — and the rest of the signed URL is preserved
+/// byte for byte. `None` means: use the Range header.
+fn range_in_url(target_url: &str, start: u64, end: u64) -> Option<String> {
+    if end < start || target_url.contains('#') {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(target_url).ok()?;
+    let host = parsed.host_str()?;
+    if host != "googlevideo.com" && !host.ends_with(".googlevideo.com") {
+        return None;
+    }
+    let (base, query) = match target_url.split_once('?') {
+        Some((base, query)) => (base, Some(query)),
+        None => (target_url, None),
+    };
+    let mut url = String::with_capacity(target_url.len() + 24);
+    url.push_str(base);
+    url.push('?');
+    let mut first = true;
+    if let Some(query) = query {
+        for part in query.split('&') {
+            if part.is_empty() || part.split('=').next() == Some("range") {
+                continue;
+            }
+            if !first {
+                url.push('&');
+            }
+            first = false;
+            url.push_str(part);
+        }
+    }
+    if !first {
+        url.push('&');
+    }
+    url.push_str(&format!("range={start}-{end}"));
+    Some(url)
+}
+
+/// The file's total size from a googlevideo link's `clen`, for a
+/// Content-Range the proxy has to synthesise itself.
+fn url_content_length(target_url: &str) -> Option<u64> {
+    reqwest::Url::parse(target_url)
+        .ok()?
+        .query_pairs()
+        .find_map(|(key, value)| (key == "clen").then(|| value.parse().ok()))
+        .flatten()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn relay_remote(
     socket: &mut TcpStream,
@@ -886,7 +1091,8 @@ async fn relay_remote(
     client_range: Option<&str>,
     path: &str,
     head_only: bool,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     let (range_start, range_end) = parse_range_spec(client_range);
     let started = std::time::Instant::now();
     // Match the fetch UA to the URL's `c=` client (mobile parity).
@@ -910,7 +1116,7 @@ async fn relay_remote(
     let cache_key = format!("{target_url}|{range_key}");
 
     if let Some(cached) = manager.get_cached_response(&cache_key) {
-        return write_cached_response(socket, &cached, head_only).await;
+        return write_cached_response(socket, &cached, head_only, keep_alive).await;
     }
 
     // Artwork that fails is better shown as a fallback than retried for a
@@ -930,11 +1136,26 @@ async fn relay_remote(
     let mut status_code_value: u16 = 200;
     let mut reason_value = "OK".to_string();
     let mut cached_body: Option<Vec<u8>> = None;
+    // An upstream body with no length (live HLS) is re-framed chunked
+    // downstream so the connection can still be reused; without framing
+    // the body would only be delimited by closing the socket.
+    let mut downstream_chunked = false;
+    let mut last_clean_finish;
 
     loop {
         let effective_start = range_start + bytes_relayed;
         let needs_range = client_range.is_some() || bytes_relayed > 0;
-        let range_header = if needs_range {
+        // A bounded segment range rides in the googlevideo URL itself, with
+        // no Range header; open-ended and non-googlevideo ranges keep the
+        // header. The refused-stream swapper above still owns target_url,
+        // so a swapped link gets the same range treatment on the next pass.
+        let upstream_range_url = match (needs_range, range_end) {
+            (true, Some(end)) => range_in_url(&target_url, effective_start, end),
+            _ => None,
+        };
+        let range_header = if upstream_range_url.is_some() {
+            None
+        } else if needs_range {
             match range_end {
                 Some(end) => Some(format!("bytes={effective_start}-{end}")),
                 None => Some(format!("bytes={effective_start}-")),
@@ -947,7 +1168,7 @@ async fn relay_remote(
         let stall_guarded = session.content_type.starts_with("video/")
             || session.content_type.starts_with("audio/");
         let mut req = client
-            .get(&target_url)
+            .get(upstream_range_url.as_deref().unwrap_or(&target_url))
             .header("User-Agent", &upstream_user_agent)
             .header(
                 "Accept-Encoding",
@@ -987,9 +1208,10 @@ async fn relay_remote(
                 continue;
             }
             if headers_written {
-                return Ok(());
+                return Ok(false);
             }
-            return write_status_only(socket, 403, "Forbidden", "Refused for testing").await;
+            return write_status_only(socket, 403, "Forbidden", "Refused for testing", keep_alive)
+                .await;
         }
 
         let response = match req.send().await {
@@ -999,7 +1221,7 @@ async fn relay_remote(
                     warn!(error = ?e.without_url(), attempt, "Upstream re-request failed after partial relay");
                     attempt += 1;
                     if attempt > max_recoveries {
-                        return Ok(());
+                        return Ok(false);
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(150 * u64::from(attempt)))
                         .await;
@@ -1011,6 +1233,7 @@ async fn relay_remote(
                     502,
                     "Bad Gateway",
                     "Failed to proxy media stream",
+                    keep_alive,
                 )
                 .await;
             }
@@ -1025,6 +1248,31 @@ async fn relay_remote(
                 (link.url, link.user_agent, Some(link.issued_at));
             continue;
         }
+        // googlevideo may answer a range parameter with a plain 200 whose
+        // body is exactly the slice asked for. Downstream asked for a
+        // partial response, so it is presented as one, with a synthesised
+        // Content-Range; the same normalisation lets resume validation
+        // accept it instead of rejecting a correct slice.
+        let upstream_content_length = response
+            .headers()
+            .get("Content-Length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+        let synthesized_range = match (upstream_range_url.is_some(), status.as_u16(), range_end) {
+            (true, 200, Some(end))
+                if upstream_content_length == Some(end - effective_start + 1) =>
+            {
+                let total = url_content_length(&target_url)
+                    .map_or_else(|| "*".to_string(), |total| total.to_string());
+                Some(format!("bytes {effective_start}-{end}/{total}"))
+            }
+            _ => None,
+        };
+        let effective_status = if synthesized_range.is_some() {
+            206
+        } else {
+            status.as_u16()
+        };
         if headers_written {
             let end = (content_length_value > 0)
                 .then(|| range_start + content_length_value as u64 - 1)
@@ -1032,13 +1280,14 @@ async fn relay_remote(
             let content_range = response
                 .headers()
                 .get("Content-Range")
-                .and_then(|value| value.to_str().ok());
+                .and_then(|value| value.to_str().ok())
+                .or(synthesized_range.as_deref());
             // Nothing reached the client yet and it was promised the whole
             // resource, so a whole resource from the start is the right reply.
             let fresh_restart =
-                bytes_relayed == 0 && status_code_value == 200 && status.as_u16() == 200;
+                bytes_relayed == 0 && status_code_value == 200 && effective_status == 200;
             if !fresh_restart
-                && !valid_resume_range(status.as_u16(), content_range, effective_start, end)
+                && !valid_resume_range(effective_status, content_range, effective_start, end)
             {
                 // Appending a full 200 response or the wrong offset corrupts the media.
                 warn!(
@@ -1052,8 +1301,12 @@ async fn relay_remote(
             }
         }
         if !headers_written {
-            status_code_value = status.as_u16();
-            reason_value = status.canonical_reason().unwrap_or("OK").to_string();
+            status_code_value = effective_status;
+            reason_value = if effective_status == 206 && synthesized_range.is_some() {
+                "Partial Content".to_string()
+            } else {
+                status.canonical_reason().unwrap_or("OK").to_string()
+            };
             if !status.is_success() && !status.is_redirection() {
                 warn!(
                     status = status.as_u16(),
@@ -1081,7 +1334,8 @@ async fn relay_remote(
             content_range_value = headers
                 .get("Content-Range")
                 .and_then(|h| h.to_str().ok())
-                .map(ToOwned::to_owned);
+                .map(ToOwned::to_owned)
+                .or_else(|| synthesized_range.clone());
             accept_ranges_value = headers
                 .get("Accept-Ranges")
                 .and_then(|h| h.to_str().ok())
@@ -1103,14 +1357,19 @@ async fn relay_remote(
                 && content_length_value <= MAX_CACHED_RESPONSE_BYTES
                 && (client_range.is_some() || path.starts_with("/proxy/"));
 
+            downstream_chunked = content_length_header.is_none()
+                && !head_only
+                && !(100..200).contains(&effective_status)
+                && effective_status != 204
+                && effective_status != 304;
             let mut response_headers = format!(
                 "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
-                status.as_u16(),
-                status.canonical_reason().unwrap_or(""),
-                content_type_value,
+                effective_status, reason_value, content_type_value,
             );
             if let Some(ref content_length) = content_length_header {
                 response_headers.push_str(&format!("Content-Length: {content_length}\r\n"));
+            } else if downstream_chunked {
+                response_headers.push_str("Transfer-Encoding: chunked\r\n");
             }
             if let Some(range_val) = content_range_value.as_deref() {
                 response_headers.push_str(&format!("Content-Range: {range_val}\r\n"));
@@ -1130,8 +1389,8 @@ async fn relay_remote(
             } else {
                 response_headers.push_str("Cache-Control: private, max-age=1800\r\n");
             }
-            // Content-Length the body is delimited by that close anyway.
-            response_headers.push_str("Connection: close\r\n\r\n");
+            response_headers.push_str(connection_header(keep_alive));
+            response_headers.push_str("\r\n");
 
             socket.write_all(response_headers.as_bytes()).await?;
             headers_written = true;
@@ -1145,7 +1404,7 @@ async fn relay_remote(
             );
 
             if head_only {
-                return Ok(());
+                return Ok(true);
             }
             if should_cache {
                 cached_body = Some(Vec::with_capacity(content_length_value));
@@ -1178,8 +1437,21 @@ async fn relay_remote(
                             cached_body = None;
                         }
                     }
-                    if socket.write_all(&chunk).await.is_err() {
-                        return Ok(());
+                    let write_result = if downstream_chunked {
+                        let frame = format!("{:x}\r\n", chunk.len());
+                        let mut result = socket.write_all(frame.as_bytes()).await;
+                        if result.is_ok() {
+                            result = socket.write_all(&chunk).await;
+                        }
+                        if result.is_ok() {
+                            result = socket.write_all(b"\r\n").await;
+                        }
+                        result
+                    } else {
+                        socket.write_all(&chunk).await
+                    };
+                    if write_result.is_err() {
+                        return Ok(false);
                     }
                     bytes_relayed += chunk.len() as u64;
                 }
@@ -1195,6 +1467,7 @@ async fn relay_remote(
             }
         }
 
+        last_clean_finish = clean_finish;
         if clean_finish
             && (content_length_value == 0 || bytes_relayed >= content_length_value as u64)
         {
@@ -1212,9 +1485,15 @@ async fn relay_remote(
         tokio::time::sleep(std::time::Duration::from_millis(150 * u64::from(attempt))).await;
     }
 
+    let completed = last_clean_finish
+        && (content_length_value == 0 || bytes_relayed >= content_length_value as u64);
+    if completed && downstream_chunked && socket.write_all(b"0\r\n\r\n").await.is_err() {
+        return Ok(false);
+    }
     debug!(
         range = ?client_range,
         bytes = bytes_relayed,
+        completed,
         total_ms = started.elapsed().as_millis(),
         "proxy relay ended"
     );
@@ -1235,7 +1514,7 @@ async fn relay_remote(
         }
     }
 
-    Ok(())
+    Ok(completed)
 }
 
 // ---------------------------------------------------------------------------
@@ -1273,11 +1552,12 @@ async fn handle_sabr_route(
     manager: &StreamingManager,
     path: &str,
     head_only: bool,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     // /sabr/{session}/{...}
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     if segments.len() < 3 {
-        return write_status_only(socket, 404, "Not Found", "Bad SABR route").await;
+        return write_status_only(socket, 404, "Not Found", "Bad SABR route", keep_alive).await;
     }
     let session_id = segments[1];
 
@@ -1285,7 +1565,8 @@ async fn handle_sabr_route(
         Ok(h) => h,
         Err(e) => {
             let (code, reason) = sabr_error_status(&e);
-            return write_status_only(socket, code, reason, &format!("SABR: {e}")).await;
+            return write_status_only(socket, code, reason, &format!("SABR: {e}"), keep_alive)
+                .await;
         }
     };
     let engine = handle.engine.clone();
@@ -1309,8 +1590,14 @@ async fn handle_sabr_route(
                 Err(e) => {
                     let (code, reason) = sabr_error_status(&e);
                     warn!(session = %session_id, error = %e, "sabr_manifest_timeout");
-                    return write_status_only(socket, code, reason, &format!("SABR manifest: {e}"))
-                        .await;
+                    return write_status_only(
+                        socket,
+                        code,
+                        reason,
+                        &format!("SABR manifest: {e}"),
+                        keep_alive,
+                    )
+                    .await;
                 }
             };
             let base = format!(
@@ -1331,34 +1618,62 @@ async fn handle_sabr_route(
                 "no-store",
                 xml.as_bytes(),
                 head_only,
+                keep_alive,
             )
             .await
         }
         ["video", "init"] => match engine.get_init(SabrTrack::Video).await {
             Ok(bytes) => {
-                write_full_body(socket, video_ct, "private, max-age=3600", &bytes, head_only).await
+                write_full_body(
+                    socket,
+                    video_ct,
+                    "private, max-age=3600",
+                    &bytes,
+                    head_only,
+                    keep_alive,
+                )
+                .await
             }
             Err(e) => {
                 let (code, reason) = sabr_error_status(&e);
-                write_status_only(socket, code, reason, &format!("SABR init: {e}")).await
+                write_status_only(socket, code, reason, &format!("SABR init: {e}"), keep_alive)
+                    .await
             }
         },
         ["video", "seg", number] => {
             let Ok(sequence) = number.parse::<i32>() else {
-                return write_status_only(socket, 400, "Bad Request", "Bad segment number").await;
+                return write_status_only(
+                    socket,
+                    400,
+                    "Bad Request",
+                    "Bad segment number",
+                    keep_alive,
+                )
+                .await;
             };
             match engine.get_segment(SabrTrack::Video, sequence).await {
-                Ok(bytes) => write_full_body(socket, video_ct, "no-store", &bytes, head_only).await,
+                Ok(bytes) => {
+                    write_full_body(socket, video_ct, "no-store", &bytes, head_only, keep_alive)
+                        .await
+                }
                 Err(e) => {
                     let (code, reason) = sabr_error_status(&e);
                     debug!(session = %session_id, seq = sequence, error = %e, "sabr_segment_unavailable");
-                    write_status_only(socket, code, reason, &format!("SABR seg: {e}")).await
+                    write_status_only(socket, code, reason, &format!("SABR seg: {e}"), keep_alive)
+                        .await
                 }
             }
         }
         ["audio", key, "init"] => {
             if !engine.set_active_audio(key).await {
-                return write_status_only(socket, 404, "Not Found", "Unknown audio track").await;
+                return write_status_only(
+                    socket,
+                    404,
+                    "Not Found",
+                    "Unknown audio track",
+                    keep_alive,
+                )
+                .await;
             }
             match engine.get_init(SabrTrack::Audio).await {
                 Ok(bytes) => {
@@ -1368,31 +1683,56 @@ async fn handle_sabr_route(
                         "private, max-age=3600",
                         &bytes,
                         head_only,
+                        keep_alive,
                     )
                     .await
                 }
                 Err(e) => {
                     let (code, reason) = sabr_error_status(&e);
-                    write_status_only(socket, code, reason, &format!("SABR init: {e}")).await
+                    write_status_only(socket, code, reason, &format!("SABR init: {e}"), keep_alive)
+                        .await
                 }
             }
         }
         ["audio", key, "seg", number] => {
             if !engine.set_active_audio(key).await {
-                return write_status_only(socket, 404, "Not Found", "Unknown audio track").await;
+                return write_status_only(
+                    socket,
+                    404,
+                    "Not Found",
+                    "Unknown audio track",
+                    keep_alive,
+                )
+                .await;
             }
             let Ok(sequence) = number.parse::<i32>() else {
-                return write_status_only(socket, 400, "Bad Request", "Bad segment number").await;
+                return write_status_only(
+                    socket,
+                    400,
+                    "Bad Request",
+                    "Bad segment number",
+                    keep_alive,
+                )
+                .await;
             };
             engine.ensure_audio_segment(sequence).await;
             match engine.get_segment(SabrTrack::Audio, sequence).await {
                 Ok(bytes) => {
-                    write_full_body(socket, audio_ct(key), "no-store", &bytes, head_only).await
+                    write_full_body(
+                        socket,
+                        audio_ct(key),
+                        "no-store",
+                        &bytes,
+                        head_only,
+                        keep_alive,
+                    )
+                    .await
                 }
                 Err(e) => {
                     let (code, reason) = sabr_error_status(&e);
                     debug!(session = %session_id, key, seq = sequence, error = %e, "sabr_segment_unavailable");
-                    write_status_only(socket, code, reason, &format!("SABR seg: {e}")).await
+                    write_status_only(socket, code, reason, &format!("SABR seg: {e}"), keep_alive)
+                        .await
                 }
             }
         }
@@ -1405,10 +1745,11 @@ async fn handle_sabr_route(
                 "no-store",
                 json.as_bytes(),
                 head_only,
+                keep_alive,
             )
             .await
         }
-        _ => write_status_only(socket, 404, "Not Found", "Unknown SABR route").await,
+        _ => write_status_only(socket, 404, "Not Found", "Unknown SABR route", keep_alive).await,
     }
 }
 
@@ -1420,7 +1761,7 @@ mod range_recovery_tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
-    async fn interrupted_relay(resume_response: &'static [u8]) -> (std::io::Result<()>, Vec<u8>) {
+    async fn interrupted_relay(resume_response: &'static [u8]) -> (std::io::Result<bool>, Vec<u8>) {
         let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/media", upstream.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -1469,6 +1810,7 @@ mod range_recovery_tests {
                 Some("bytes=0-5"),
                 "/stream/test",
                 false,
+                false,
             )
             .await
         });
@@ -1489,7 +1831,7 @@ mod range_recovery_tests {
     async fn slow_relay(
         content_type: &'static str,
         responses: Vec<(&'static [u8], std::time::Duration, &'static [u8])>,
-    ) -> (std::io::Result<()>, Vec<u8>) {
+    ) -> (std::io::Result<bool>, Vec<u8>) {
         let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/media", upstream.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -1527,6 +1869,7 @@ mod range_recovery_tests {
                 &url,
                 Some("bytes=0-5"),
                 "/stream/test",
+                false,
                 false,
             )
             .await
@@ -1643,6 +1986,7 @@ mod range_recovery_tests {
                 &url,
                 None,
                 "/stream/test",
+                false,
                 false,
             )
             .await
@@ -1768,6 +2112,7 @@ mod range_recovery_tests {
                 &url,
                 Some("bytes=0-5"),
                 "/stream/test",
+                false,
                 false,
             )
             .await
@@ -1922,5 +2267,166 @@ mod local_session_tests {
         assert!(manager.get_session("a").is_none());
         assert!(manager.get_session("b").is_some());
         assert!(manager.get_session("c").is_some());
+    }
+}
+
+#[cfg(test)]
+mod keep_alive_tests {
+    use super::{
+        StreamSession, StreamSessionKind, StreamingManager, handle_connection, parse_head,
+        range_in_url, relay_remote,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn a_bounded_googlevideo_range_rides_in_the_url() {
+        assert_eq!(
+            range_in_url(
+                "https://rr1---sn.googlevideo.com/videoplayback?id=abc&itag=137&clen=1000",
+                100,
+                199
+            )
+            .as_deref(),
+            Some(
+                "https://rr1---sn.googlevideo.com/videoplayback?id=abc&itag=137&clen=1000&range=100-199"
+            )
+        );
+        // An existing range parameter is replaced, not duplicated.
+        assert_eq!(
+            range_in_url(
+                "https://rr1.googlevideo.com/videoplayback?range=0-9&id=abc",
+                10,
+                19
+            )
+            .as_deref(),
+            Some("https://rr1.googlevideo.com/videoplayback?id=abc&range=10-19")
+        );
+        // Other hosts keep the Range header; so do impossible ranges.
+        assert_eq!(range_in_url("https://i.ytimg.com/vi/x/hq.jpg", 0, 9), None);
+        assert_eq!(
+            range_in_url("https://rr1.googlevideo.com/videoplayback", 19, 10),
+            None
+        );
+    }
+
+    #[test]
+    fn keep_alive_follows_the_http_version_and_connection_header() {
+        let head = parse_head(b"GET /stream/x HTTP/1.1\r\nHost: 127.0.0.1").unwrap();
+        assert!(head.keep_alive && !head.has_body);
+        let head = parse_head(b"GET /stream/x HTTP/1.1\r\nConnection: close").unwrap();
+        assert!(!head.keep_alive);
+        let head = parse_head(b"GET /stream/x HTTP/1.0").unwrap();
+        assert!(!head.keep_alive);
+        let head = parse_head(b"POST /ytresult HTTP/1.1\r\nContent-Length: 3").unwrap();
+        assert!(head.has_body);
+    }
+
+    async fn read_response(socket: &mut TcpStream) -> String {
+        let mut received = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let count = socket.read(&mut chunk).await.unwrap();
+            assert!(count > 0, "connection closed mid-response");
+            received.extend_from_slice(&chunk[..count]);
+            let text = String::from_utf8_lossy(&received).into_owned();
+            if let Some(head_end) = text.find("\r\n\r\n") {
+                let length = text[..head_end]
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                if received.len() >= head_end + 4 + length {
+                    return text;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn one_connection_serves_two_segment_requests() {
+        let (manager, _listeners) = StreamingManager::new();
+        manager.register_inline_session(
+            "tok".to_string(),
+            b"hello".to_vec(),
+            "text/plain".to_string(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            handle_connection(socket, manager, reqwest::Client::new())
+                .await
+                .unwrap();
+        });
+        let mut client = TcpStream::connect(address).await.unwrap();
+        for _ in 0..2 {
+            client
+                .write_all(b"GET /stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .unwrap();
+            let response = read_response(&mut client).await;
+            assert!(response.contains("Connection: keep-alive"), "{response}");
+            assert!(response.ends_with("hello"), "{response}");
+        }
+        drop(client);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_upstream_body_without_length_is_chunked_downstream() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/live", upstream.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = upstream.accept().await.unwrap();
+            let mut request = [0u8; 2048];
+            let _ = socket.read(&mut request).await.unwrap();
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n#EX\r\n0\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let (manager, _listeners) = StreamingManager::new();
+        let session = StreamSession {
+            kind: StreamSessionKind::Remote {
+                remote_url: url.clone(),
+            },
+            content_type: "application/vnd.apple.mpegurl".to_string(),
+            registered_at: 0,
+            expires_at: 0,
+            user_agent: "test".to_string(),
+            video_id: None,
+        };
+        let downstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let downstream_address = downstream_listener.local_addr().unwrap();
+        let relay = tokio::spawn(async move {
+            let (mut socket, _) = downstream_listener.accept().await.unwrap();
+            relay_remote(
+                &mut socket,
+                &reqwest::Client::new(),
+                &manager,
+                &session,
+                &url,
+                None,
+                "/proxy/test",
+                false,
+                true,
+            )
+            .await
+        });
+        let mut downstream = TcpStream::connect(downstream_address).await.unwrap();
+        let mut received = Vec::new();
+        downstream.read_to_end(&mut received).await.unwrap();
+        let text = String::from_utf8_lossy(&received);
+        assert!(text.contains("Transfer-Encoding: chunked"), "{text}");
+        assert!(text.contains("Connection: keep-alive"), "{text}");
+        assert!(text.ends_with("3\r\n#EX\r\n0\r\n\r\n"), "{text}");
+        assert!(relay.await.unwrap().unwrap());
+        server.await.unwrap();
     }
 }

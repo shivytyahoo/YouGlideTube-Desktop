@@ -246,9 +246,20 @@ export async function openPopoutPlayer(): Promise<boolean> {
 
   const finishInProgress = () => usePlayerStore.getState().setPipHandoffInProgress(false);
 
+  // The visibility pause that background-play-off owes a hidden window is
+  // deferred while a handoff runs; a handoff that never lands must not leave
+  // playback running hidden behind it.
+  const pauseIfHiddenWithoutBackgroundPlay = () => {
+    const backgroundPlay = useAppSettingsStore.getState().values[SETTINGS.BACKGROUND_PLAY] !== "false";
+    if (!backgroundPlay && document.hidden) {
+      usePlayerStore.getState().setIsPlaying(false);
+    }
+  };
+
   if (outcome === "aborted") {
     // The pop-out went away before it played anything; playback never left.
     void logToBackend("info", "pop-out handoff aborted before takeover", { videoId: video.id });
+    pauseIfHiddenWithoutBackgroundPlay();
     finishInProgress();
     return true;
   }
@@ -260,6 +271,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
       videoId: video.id,
     });
     await dismissPopoutPlayer();
+    pauseIfHiddenWithoutBackgroundPlay();
     finishInProgress();
     return true;
   }

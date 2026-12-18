@@ -117,7 +117,13 @@ export function useLibrary() {
 
       setData({
         history: historyRecords.map(mapHistoryRecordToVideo),
-        playlists: storedPlaylists.map(storedPlaylistToCardSummary),
+        // Watch Later has its own shelf; a playlist id shows once.
+        playlists: storedPlaylists
+          .filter((playlist) => playlist.id !== WATCH_LATER_PLAYLIST_ID)
+          .filter(
+            (playlist, index, all) => all.findIndex((known) => known.id === playlist.id) === index,
+          )
+          .map(storedPlaylistToCardSummary),
         watchLater: [...serverWatchLater, ...localWatchLater.filter((video) => !serverWatchLaterIds.has(video.id))].slice(0, SHELF_PREVIEW_LIMIT),
         liked,
         savedShorts: savedShorts.slice(0, SHELF_PREVIEW_LIMIT),

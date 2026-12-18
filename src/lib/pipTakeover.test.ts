@@ -5,6 +5,7 @@ import {
   decideTakeoverSeek,
   decideWarmupSeek,
   extrapolatedPosition,
+  handbackCorrectionTarget,
   popoutReadyForTakeover,
   positionIsBuffered,
 } from "./pipTakeover";
@@ -203,5 +204,34 @@ describe("decideWarmupSeek", () => {
   it("measures contiguous buffered-ahead time", () => {
     expect(bufferedAheadSeconds([{ start: 90, end: 112 }], 100)).toBe(12);
     expect(bufferedAheadSeconds([{ start: 90, end: 99 }], 100)).toBe(0);
+  });
+});
+
+describe("handbackCorrectionTarget", () => {
+  it("leaves a player already at the live position alone", () => {
+    expect(
+      handbackCorrectionTarget({ livePositionSeconds: 100.5, currentTimeSeconds: 100, durationSeconds: 600 }),
+    ).toBeNull();
+  });
+
+  it("corrects a restarted player that would replay seconds", () => {
+    expect(
+      handbackCorrectionTarget({ livePositionSeconds: 104, currentTimeSeconds: 100, durationSeconds: 600 }),
+    ).toBe(104);
+  });
+
+  it("corrects a player ahead of a stalled pop-out instead of skipping content", () => {
+    expect(
+      handbackCorrectionTarget({ livePositionSeconds: 100, currentTimeSeconds: 103, durationSeconds: 600 }),
+    ).toBe(100);
+  });
+
+  it("clamps to the duration and rejects non-finite positions", () => {
+    expect(
+      handbackCorrectionTarget({ livePositionSeconds: 700, currentTimeSeconds: 100, durationSeconds: 600 }),
+    ).toBe(600);
+    expect(
+      handbackCorrectionTarget({ livePositionSeconds: Number.NaN, currentTimeSeconds: 100, durationSeconds: 600 }),
+    ).toBeNull();
   });
 });

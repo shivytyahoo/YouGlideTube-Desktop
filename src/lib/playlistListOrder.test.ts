@@ -18,6 +18,7 @@ import {
   savePlaylistCustomOrder,
   savePlaylistListOrder,
   savePlaylistsCompact,
+  sortPlaylistEntries,
   sortStoredPlaylists,
 } from "./playlistListOrder";
 import type { StoredPlaylist } from "./playlistLibrary";
@@ -39,6 +40,23 @@ describe("sortStoredPlaylists", () => {
   it("follows the dragged order, with new playlists first", () => {
     expect(ids(sortStoredPlaylists([a, b, c], "custom", ["a", "b"]))).toEqual(["c", "a", "b"]);
     expect(ids(sortStoredPlaylists([a, b, c], "custom", ["b", "c", "a"]))).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("sortPlaylistEntries", () => {
+  const entry = (id: string, name: string, timestamp: number) => ({ id, name, timestamp, value: id });
+  const entries = [entry("srv1", "Zulu", 300), entry("loc1", "alpha", 200), entry("srv2", "Mike", 100)];
+
+  it("sorts the merged server+local list by every order, custom included", () => {
+    const idsOf = (list: typeof entries) => list.map((item) => item.id);
+    expect(idsOf(sortPlaylistEntries(entries, "newest", []))).toEqual(["srv1", "loc1", "srv2"]);
+    expect(idsOf(sortPlaylistEntries(entries, "oldest", []))).toEqual(["srv2", "loc1", "srv1"]);
+    expect(idsOf(sortPlaylistEntries(entries, "name", []))).toEqual(["loc1", "srv2", "srv1"]);
+    expect(idsOf(sortPlaylistEntries(entries, "custom", ["srv2", "srv1", "loc1"]))).toEqual([
+      "srv2",
+      "srv1",
+      "loc1",
+    ]);
   });
 });
 

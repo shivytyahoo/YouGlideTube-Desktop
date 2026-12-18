@@ -10,12 +10,14 @@ const mocks = vi.hoisted(() => ({
   getNotifications: vi.fn(async (): Promise<import("../lib/api/notifications").NotificationRecord[]> => []),
   getUnreadNotificationCount: vi.fn(async () => 0),
   markNotificationRead: vi.fn(async (_id: number) => {}),
+  markAllNotificationsRead: vi.fn(async () => {}),
   checkSubscriptionsNow: vi.fn(async () => 0),
 }));
 vi.mock("../lib/api/notifications", () => ({
   getNotifications: mocks.getNotifications,
   getUnreadNotificationCount: mocks.getUnreadNotificationCount,
   markNotificationRead: mocks.markNotificationRead,
+  markAllNotificationsRead: mocks.markAllNotificationsRead,
   checkSubscriptionsNow: mocks.checkSubscriptionsNow,
   clearNotifications: vi.fn(async () => {}),
   deleteNotification: vi.fn(async (_id: number) => {}),
@@ -119,5 +121,20 @@ describe("useNotificationStore refreshIfStale", () => {
     mocks.checkSubscriptionsNow.mockRejectedValueOnce(new Error("offline"));
     await expect(useNotificationStore.getState().checkNow()).resolves.toBe(false);
     expect(useNotificationStore.getState().lastCheckedAt).toBeNull();
+  });
+});
+
+describe("useNotificationStore markAllRead", () => {
+  it("marks every notification read and clears the badge, keeping the list", async () => {
+    useNotificationStore.setState({
+      notifications: [notification(1, false), notification(2, true)],
+      unreadCount: 1,
+    });
+    await useNotificationStore.getState().markAllRead();
+    const state = useNotificationStore.getState();
+    expect(mocks.markAllNotificationsRead).toHaveBeenCalledTimes(1);
+    expect(state.notifications).toHaveLength(2);
+    expect(state.notifications.every((item) => item.isRead)).toBe(true);
+    expect(state.unreadCount).toBe(0);
   });
 });

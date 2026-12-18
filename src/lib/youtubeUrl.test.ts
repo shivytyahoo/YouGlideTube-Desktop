@@ -3,6 +3,7 @@ import { SETTINGS } from "./settings/schema";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
 import {
   isVideoId,
+  parseYoutubeUrl,
   routeForYoutubeUrl,
   youtubeMusicAlbumUrl,
   youtubeMusicWatchUrl,
@@ -57,5 +58,23 @@ describe("routeForYoutubeUrl", () => {
     useAppSettingsStore.setState({ values: { [SETTINGS.SHORTS_CONTENT_ENABLED]: "false" } });
     expect(routeForYoutubeUrl(short)).toBe("/watch/abcdefghijk");
     useAppSettingsStore.setState({ values: {} });
+  });
+});
+
+describe("hashtag links", () => {
+  it("parses /hashtag/<tag> and routes to a tag search", () => {
+    expect(parseYoutubeUrl("https://www.youtube.com/hashtag/music")).toEqual({
+      kind: "hashtag",
+      tag: "music",
+    });
+    expect(routeForYoutubeUrl({ kind: "hashtag", tag: "music" })).toBe("/search?q=%23music");
+  });
+
+  it("percent-decodes a non-ASCII tag", () => {
+    const parsed = parseYoutubeUrl("https://www.youtube.com/hashtag/%E0%A4%B8%E0%A4%82%E0%A4%97%E0%A5%80%E0%A4%A4");
+    expect(parsed).toEqual({ kind: "hashtag", tag: "संगीत" });
+    expect(parsed && routeForYoutubeUrl(parsed)).toBe(
+      `/search?q=${encodeURIComponent("#संगीत")}`,
+    );
   });
 });

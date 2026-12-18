@@ -224,11 +224,12 @@ export function PlaylistDetailsPage({
 
   const handleSaveDetails = async (name: string, description: string) => {
     if (!meta) return;
-    // The account API renames only; the description stays as the account
-    // has it, as Android does. A local copy keeps the new name in step.
     if (isServerPlaylist) {
       try {
         await useServerPlaylistsStore.getState().rename(meta.id, name);
+        if (description !== (meta.description ?? "")) {
+          await useServerPlaylistsStore.getState().setDescription(meta.id, description);
+        }
         await updateStoredPlaylistName(meta.id, name);
         await reload();
         setEditing(false);
@@ -261,18 +262,28 @@ export function PlaylistDetailsPage({
   };
 
   const handleReorder = async (nextVideos: VideoSummary[]) => {
+    const previousVideos = videos;
+    const previousOrder = serverOrder;
     setVideos(nextVideos);
-    if (isServerPlaylist) {
-      // The account's order never changes; the drag is this device's own.
-      if (playlistId) {
-        const ids = nextVideos.map((video) => video.id);
-        setServerOrder(ids);
-        saveServerPlaylistOrder(playlistId, ids);
+    try {
+      if (isServerPlaylist) {
+        // The account's order never changes; the drag is this device's own.
+        if (playlistId) {
+          const ids = nextVideos.map((video) => video.id);
+          saveServerPlaylistOrder(playlistId, ids);
+          setServerOrder(ids);
+        }
+        return;
       }
-      return;
-    }
-    if (storedPlaylist) {
-      await updateStoredPlaylistTracks(storedPlaylist.id, nextVideos);
+      if (storedPlaylist) {
+        const updated = await updateStoredPlaylistTracks(storedPlaylist.id, nextVideos);
+        if (!updated) throw new Error("Playlist not found");
+      }
+    } catch (error) {
+      console.error("Failed to save the playlist order", error);
+      setVideos(previousVideos);
+      setServerOrder(previousOrder);
+      showToast({ variant: "error", message: getString("playlist_reorder_failed") });
     }
   };
 
@@ -587,6 +598,12 @@ export function PlaylistDetailsPage({
           isOwned={isOwned || isServerPlaylist}
         />
 
+        <div className="flex min-h-0 flex-col">
+          {isServerPlaylist ? (
+            <p className="mb-3 text-xs text-chrome-neutral-500">
+              {getString("playlist_order_device_local")}
+            </p>
+          ) : null}
         <PlaylistSortableList
           videos={orderedVideos}
           displayVideos={shownVideos}
@@ -625,6 +642,7 @@ export function PlaylistDetailsPage({
             />
           }
         />
+        </div>
       </div>
 
       {editing && (

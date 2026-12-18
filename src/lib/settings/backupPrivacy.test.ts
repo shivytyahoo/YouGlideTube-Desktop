@@ -18,10 +18,19 @@ describe("what a backup may hold", () => {
     expect(privateKeys).toEqual(expect.arrayContaining(["proxy_username", "proxy_password"]));
   });
 
+  it("never lists a folder path from this computer for export", () => {
+    for (const key of ["download_location", "music_download_location", "auto_backup_folder"]) {
+      expect(SETTING_EXPORT_KEYS).not.toContain(key);
+      const definition = SETTING_DEFINITIONS.find((candidate) => candidate.key === key);
+      expect(definition?.exportScope).toBe("internal");
+    }
+  });
+
   it("matches the backend's list of what never enters a file", () => {
     const block = rustSource.match(/pub const NEVER_BACKED_UP: \[&str; \d+\] = \[([\s\S]*?)\];/);
     if (!block?.[1]) throw new Error("NEVER_BACKED_UP not found in backup/mod.rs");
     const rust = [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? "").sort();
-    expect(rust).toEqual(privateKeys);
+    const localPaths = ["auto_backup_folder", "download_location", "music_download_location"];
+    expect(rust).toEqual([...privateKeys, ...localPaths].sort());
   });
 });

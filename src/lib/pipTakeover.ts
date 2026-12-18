@@ -221,3 +221,31 @@ export function decideWarmupSeek(input: {
   if (drift > 5) return "exact";
   return "wait";
 }
+
+/** Drift between the pop-out's live position and this window's restarted player worth a silent correction seek. */
+export const HANDBACK_CORRECTION_DRIFT_SECONDS = 0.75;
+
+/**
+ * Where the returning player should silently seek before it becomes audible,
+ * or null to leave it. The pop-out kept playing while this window restarted,
+ * so the restarted player is behind its live position and would replay those
+ * seconds; a pop-out that stalled leaves it ahead, skipping content. Either
+ * way the correction happens while still silent, with the pop-out covering
+ * any rebuffer — restricting it to already-buffered media (the old rule)
+ * replayed the drift exactly when the restart had been slow.
+ */
+export function handbackCorrectionTarget(input: {
+  livePositionSeconds: number;
+  currentTimeSeconds: number;
+  durationSeconds: number;
+}): number | null {
+  const { livePositionSeconds, currentTimeSeconds, durationSeconds } = input;
+  if (!Number.isFinite(livePositionSeconds) || !Number.isFinite(currentTimeSeconds)) return null;
+  if (Math.abs(livePositionSeconds - currentTimeSeconds) <= HANDBACK_CORRECTION_DRIFT_SECONDS) {
+    return null;
+  }
+  const target = Math.max(0, livePositionSeconds);
+  return Number.isFinite(durationSeconds) && durationSeconds > 0
+    ? Math.min(target, durationSeconds)
+    : target;
+}

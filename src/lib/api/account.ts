@@ -266,15 +266,23 @@ export async function deleteServerPlaylist(playlistId: string): Promise<boolean>
   return invokeBackend<boolean>("delete_server_playlist", { playlistId });
 }
 
-/**
- * Renames a playlist on the account. The account API renames only; the
- * description stays as the account has it, as Android does.
- */
+/** Renames a playlist on the account. */
 export async function renameServerPlaylist(
   playlistId: string,
   name: string,
 ): Promise<boolean> {
   return invokeBackend<boolean>("rename_server_playlist", { playlistId, name });
+}
+
+/** Sets a playlist's description on the account. */
+export async function setServerPlaylistDescription(
+  playlistId: string,
+  description: string,
+): Promise<boolean> {
+  return invokeBackend<boolean>("set_server_playlist_description", {
+    playlistId,
+    description,
+  });
 }
 
 /** Adds one video to a playlist on the account. */

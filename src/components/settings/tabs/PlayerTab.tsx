@@ -10,7 +10,6 @@ import { useBoolPref, usePreference, useNumberPref } from '../../../lib/usePrefe
 import { getPlural, getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
 import { videoEqAvailable } from '../../../lib/audio/mediaEqEngine';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { SUBTITLE_FONT_SCALES } from '../../../store/usePlayerStore';
 import { LONG_PRESS_OFF } from '../../../lib/pointerGesture';
 import { PLAYER_BUTTON_ROWS, type PlayerButtonRow } from '../../../lib/playerButtons';
@@ -90,7 +89,7 @@ export function PlayerTab() {
   });
   const [adaptiveSize, setAdaptiveSize] = useBoolPref(SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED, true);
 
-  const [autoPip, setAutoPip] = useBoolPref(SETTINGS.AUTO_PIP_ENABLED, false);
+  const [autoPip, setAutoPip] = useBoolPref(SETTINGS.AUTO_PIP_ENABLED, true);
   const [pipButton, setPipButton] = useBoolPref(SETTINGS.MANUAL_PIP_BUTTON_ENABLED, true);
   const [pipSeparateWindow, setPipSeparateWindow] = useBoolPref(SETTINGS.PIP_SEPARATE_WINDOW, true);
   const [pipAlwaysOnTop, setPipAlwaysOnTop] = useBoolPref(SETTINGS.PIP_ALWAYS_ON_TOP, true);
@@ -218,11 +217,11 @@ export function PlayerTab() {
       </SettingsGroup>
 
       <SettingsGroup title={getString('settings_group_mini_player')}>
-        <SettingItem title={getString('settings_skip_controls')} description={getString('settings_skip_controls_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.MINI_PLAYER_SHOW_SKIP_CONTROLS)}>
-          <ToggleSwitch checked={miniSkip} onChange={setMiniSkip} disabled={isSettingDisabledUntilWired(SETTINGS.MINI_PLAYER_SHOW_SKIP_CONTROLS)} />
+        <SettingItem title={getString('settings_skip_controls')} description={getString('settings_skip_controls_desc')}>
+          <ToggleSwitch checked={miniSkip} onChange={setMiniSkip} />
         </SettingItem>
-        <SettingItem title={getString('settings_next_previous')} description={getString('settings_next_previous_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.MINI_PLAYER_SHOW_NEXT_PREV_CONTROLS)}>
-          <ToggleSwitch checked={miniNextPrev} onChange={setMiniNextPrev} disabled={isSettingDisabledUntilWired(SETTINGS.MINI_PLAYER_SHOW_NEXT_PREV_CONTROLS)} />
+        <SettingItem title={getString('settings_next_previous')} description={getString('settings_next_previous_desc')}>
+          <ToggleSwitch checked={miniNextPrev} onChange={setMiniNextPrev} />
         </SettingItem>
         <SettingItem title={getString('settings_mini_continue_watching')} description={getString('settings_mini_continue_watching_desc')}>
           <ToggleSwitch checked={miniContinueWatching} onChange={setMiniContinueWatching} />

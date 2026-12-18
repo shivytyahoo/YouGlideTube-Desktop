@@ -20,6 +20,17 @@ export interface SelectProps {
 
 const LIST_GAP = 8;
 
+/**
+ * The options with the current value included. A stored value outside the
+ * list (an imported 4320p, an arbitrary buffer length) must show as itself,
+ * never fall back to the first option's label.
+ */
+export function withCurrentOption(options: SelectOption[], value: string): SelectOption[] {
+  return options.some((option) => option.value === value)
+    ? options
+    : [{ value, label: value }, ...options];
+}
+
 function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
@@ -46,7 +57,8 @@ export function Select({ value, onChange, options, disabled, className = '' }: S
     });
   };
 
-  const current = options.find((o) => o.value === value) ?? options[0];
+  const shownOptions = withCurrentOption(options, value);
+  const current = shownOptions.find((o) => o.value === value) ?? shownOptions[0];
 
   return (
     <div className={cx('relative shrink-0', className)}>
@@ -77,7 +89,7 @@ export function Select({ value, onChange, options, disabled, className = '' }: S
           className="z-[130] max-h-60 min-w-[12rem] overflow-y-auto rounded-xl border border-chrome-neutral-800 bg-surface-container-high py-1.5"
         >
           <div role="listbox" style={{ minWidth: anchor.width }}>
-            {options.map((o) => {
+            {shownOptions.map((o) => {
               const active = o.value === value;
               return (
                 <button

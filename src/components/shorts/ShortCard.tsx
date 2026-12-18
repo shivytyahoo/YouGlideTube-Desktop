@@ -124,9 +124,7 @@ export function ShortCard({ short, queue, variant = "grid", finiteQueue = false,
         initialQueue: buildShortQueue(queue),
         queueEnd: finiteQueue ? "stop" : "feed",
         queueSource:
-          queueSource && queueSource.kind !== "feed" && queueSource.kind !== "seeded"
-            ? { ...queueSource, startVideoId: short.id }
-            : undefined,
+          queueSource && queueSource.kind !== "feed" ? queueSource : undefined,
       },
     });
   };

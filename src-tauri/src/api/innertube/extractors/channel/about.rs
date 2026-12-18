@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::api::innertube::json::rich_text::unwrap_redirect;
+use crate::api::innertube::json::rich_text::{rich_text_from_runs, unwrap_redirect};
 use crate::api::innertube::json::text::text_of;
 use crate::api::innertube::json::thumbnail::largest_url;
 use crate::models::channel::{ChannelAbout, ChannelLink};
@@ -31,6 +31,7 @@ pub fn parse_about(page: &Value) -> Option<ChannelAbout> {
     let text = |key: &str| text_of(&model[key]).filter(|text| !text.trim().is_empty());
     Some(ChannelAbout {
         description: text("description").map(|text| text.trim().to_string()),
+        description_rich: rich_text_from_runs(&model["description"]),
         country_text: text("country"),
         joined_date_text: text("joinedDateText"),
         view_count_text: text("viewCountText"),

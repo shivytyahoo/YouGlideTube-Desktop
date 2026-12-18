@@ -276,6 +276,7 @@ mod tests {
             author_channel_id: None,
             author_avatar: None,
             text_content: None,
+            text_rich: None,
             attachment: None,
             likes_count_text: None,
             comment_count_text: None,

@@ -157,6 +157,7 @@ export function NotificationsBell() {
   const removeNotification = useNotificationStore((state) => state.removeNotification);
   const restoreRemoved = useNotificationStore((state) => state.restoreRemoved);
   const clearAll = useNotificationStore((state) => state.clearAll);
+  const markAllRead = useNotificationStore((state) => state.markAllRead);
   const showToast = useUiStore((state) => state.showToast);
   const loadReminders = useUpcomingReminderStore((state) => state.load);
   const forgetReminders = useUpcomingReminderStore((state) => state.forget);
@@ -346,6 +347,15 @@ export function NotificationsBell() {
               >
                 <RefreshCw size={15} className={checking ? "animate-spin" : undefined} />
               </button>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void markAllRead()}
+                  className="rounded-full px-2 py-1 text-xs font-medium text-chrome-neutral-400 transition-colors duration-200 ease-out hover:bg-surface-container-highest hover:text-chrome-neutral-200"
+                >
+                  {getString("notifications_mark_all_read")}
+                </button>
+              )}
               {notifications.length > 0 && (
                 <button
                   type="button"

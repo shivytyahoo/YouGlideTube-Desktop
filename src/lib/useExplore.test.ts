@@ -2,7 +2,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { BackendApiError } from "./api/errors";
-import { exploreErrorKey, shelvesWithShorts, useExplore } from "./useExplore";
+import { MemoryRouter } from "react-router-dom";
+import { appendExploreVideos, exploreErrorKey, shelvesWithShorts, useExplore } from "./useExplore";
 import { useUiStore } from "../store/useUiStore";
 import type { ExploreShelf } from "../types/video";
 
@@ -40,7 +41,7 @@ describe("useExplore top-bar refresh", () => {
     api.getExploreDestination.mockResolvedValue({ tabs: [], shelves: [] });
 
     function Probe() {
-      useExplore("live");
+      useExplore();
       return null;
     }
     const flush = async () => {
@@ -53,7 +54,7 @@ describe("useExplore top-bar refresh", () => {
     };
     let root: Root = createRoot(document.createElement("div"));
     await act(async () => {
-      root.render(createElement(Probe));
+      root.render(createElement(MemoryRouter, null, createElement(Probe)));
     });
     await flush();
     expect(api.getExploreDestination).toHaveBeenCalledTimes(1);
@@ -62,7 +63,7 @@ describe("useExplore top-bar refresh", () => {
     });
     root = createRoot(document.createElement("div"));
     await act(async () => {
-      root.render(createElement(Probe));
+      root.render(createElement(MemoryRouter, null, createElement(Probe)));
     });
     await flush();
     expect(api.getExploreDestination).toHaveBeenCalledTimes(1);
@@ -73,12 +74,23 @@ describe("useExplore top-bar refresh", () => {
     useUiStore.setState((state) => ({ pageRefreshNonce: state.pageRefreshNonce + 1 }));
     root = createRoot(document.createElement("div"));
     await act(async () => {
-      root.render(createElement(Probe));
+      root.render(createElement(MemoryRouter, null, createElement(Probe)));
     });
     await flush();
     expect(api.getExploreDestination).toHaveBeenCalledTimes(2);
     await act(async () => {
       root.unmount();
     });
+  });
+});
+
+describe("appendExploreVideos", () => {
+  it("appends a page without repeating videos already shown", () => {
+    const video = (id: string) => ({ id, title: id, channelName: "" });
+    expect(appendExploreVideos([video("a"), video("b")], [video("b"), video("c")]).map((v) => v.id)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
   });
 });

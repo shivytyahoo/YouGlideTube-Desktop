@@ -15,7 +15,7 @@ use super::card::Card;
 use super::filters::{RECENT_CHANNEL_WINDOW, keep_showable};
 use super::inputs::Inputs;
 use super::lanes;
-use super::load::{inputs_disliked, related_graph, seed_titles};
+use super::load::{inputs_disliked, related_graph, seed_titles, server_hygiene};
 use super::mixer::Page;
 use super::origin::{Origin, OriginKind, queries_by_id};
 use super::seeds::{SeedInput, feed_seed_inputs, select_with_long_term};
@@ -174,6 +174,11 @@ impl HomeFeedService {
         let yt = app.state::<YoutubeService>();
         let pool = app.state::<SqlitePool>();
         let now = now_ms();
+        // Signed in, load-more pages the server feed only, in server
+        // order; the local lanes below are guest-only.
+        if yt.is_signed_in() {
+            return self.next_server_page(app, &yt, &pool, now).await;
+        }
         let feed_cards = self.snapshot().cards;
         let Ok(inputs) = Inputs::load(&pool, now).await else {
             return (Outcome::Failed, held);
@@ -260,6 +265,59 @@ impl HomeFeedService {
             origins: attempt.origins,
         });
         (outcome, held)
+    }
+
+    /// One more signed-in page: the server continuation, appended in
+    /// server order with hygiene filters only. A failed page keeps its
+    /// token so Retry asks for the same page again.
+    async fn next_server_page(
+        &self,
+        app: &AppHandle,
+        yt: &YoutubeService,
+        pool: &SqlitePool,
+        now: u64,
+    ) -> (Outcome, Option<Held>) {
+        let Some(token) = self.inner.server_continuation.lock().unwrap().clone() else {
+            return (Outcome::Exhausted, None);
+        };
+        let Ok(inputs) = Inputs::load(pool, now).await else {
+            return (Outcome::Failed, None);
+        };
+        let page = match yt.browse_home_feed(Some(&token), None).await {
+            Ok(page) => page,
+            Err(_) => return (Outcome::Failed, None),
+        };
+        self.store_server_page(&page);
+        let has_more = page.continuation.is_some();
+        let cards = server_hygiene(page, &inputs, now);
+        let generation = self.generation();
+        let mut appended = 0usize;
+        let mut snapshot: Option<(Vec<Card>, HashMap<String, Origin>)> = None;
+        self.update(app, generation, |feed| {
+            let existing: HashSet<&str> = feed.snapshot.cards.iter().map(Card::id).collect();
+            for card in cards.iter().filter(|card| !existing.contains(card.id())) {
+                feed.snapshot
+                    .origins
+                    .insert(card.id().to_string(), Origin::new(OriginKind::Server, None));
+                feed.snapshot.cards.push(card.clone());
+                appended += 1;
+            }
+            feed.snapshot.has_more = has_more;
+            if appended > 0 {
+                snapshot = Some((feed.snapshot.cards.clone(), feed.snapshot.origins.clone()));
+            }
+        });
+        if let Some((cards, origins)) = snapshot {
+            let _ = cache::save_last_feed(pool, &cards, &origins, now).await;
+        }
+        if appended > 0 {
+            (Outcome::Appended, None)
+        } else if has_more {
+            // Hygiene emptied this page; the drain asks for the next one.
+            (Outcome::Held, None)
+        } else {
+            (Outcome::Exhausted, None)
+        }
     }
 
     async fn fill_from_memory(

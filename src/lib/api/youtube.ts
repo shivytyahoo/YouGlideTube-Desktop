@@ -484,6 +484,11 @@ export async function likePost(endpointJson: string): Promise<void> {
   return invokeBackend<void>("like_post", { endpointJson });
 }
 
+/** Votes on a poll or quiz choice, with the choice's own endpoint. */
+export async function voteOnPost(endpointJson: string): Promise<void> {
+  return invokeBackend<void>("like_post", { endpointJson });
+}
+
 export async function getPostComments(
   postId: string,
   params?: string | null,

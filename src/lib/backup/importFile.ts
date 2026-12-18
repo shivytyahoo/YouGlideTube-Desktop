@@ -154,7 +154,13 @@ export async function importFile(
         case "watch_history":
         case "recap_stats": return selection.history;
         case "subscriptions":
-        case "subscription_channels": return selection.subscriptions;
+        case "subscription_channels":
+        case "subscribed_channels": return selection.subscriptions;
+        // The brains are learned taste: they ride with the history they were
+        // learned from, or with a settings restore (a BRAIN-only backup has
+        // nothing else in it, so dropping them made it "not recognized").
+        case "flow_neuro_brain":
+        case "music_brain": return selection.history || selection.settings;
         case "playlists": return selection.playlists;
         case "likes": return selection.likes;
         case "notes": return selection.notes;
@@ -176,7 +182,7 @@ export async function importFile(
           return stat ? stat.added + stat.updated : 0;
         };
         counts.history = restoredOf("watch_history");
-        counts.subscriptions = restoredOf("subscription_channels") + restoredOf("subscriptions");
+        counts.subscriptions = restoredOf("subscription_channels") + restoredOf("subscriptions") + restoredOf("subscribed_channels");
         counts.playlists = restoredOf("playlists");
         counts.likes = restoredOf("likes");
         report({ percent: 90 });

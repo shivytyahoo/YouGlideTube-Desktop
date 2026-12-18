@@ -4,7 +4,6 @@ import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { useBoolPref } from '../../../lib/usePreference';
 import { getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 
 export function SubscriptionsTab() {
   const [shortsContent] = useBoolPref(SETTINGS.SHORTS_CONTENT_ENABLED, true);
@@ -20,11 +19,11 @@ export function SubscriptionsTab() {
   return (
     <div className="space-y-6 pb-8">
       <SettingsGroup title={getString('settings_group_subscriptions')}>
-        <SettingItem title={getString('settings_refresh_startup')} description={getString('settings_refresh_startup_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_REFRESH_ON_STARTUP)}><ToggleSwitch checked={subsRefresh} onChange={setSubsRefresh} disabled={isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_REFRESH_ON_STARTUP)} /></SettingItem>
-        <SettingItem title={getString('settings_show_videos')} disabled={isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_SHOW_VIDEOS)}><ToggleSwitch checked={subsShowVideos} onChange={setSubsShowVideos} disabled={isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_SHOW_VIDEOS)} /></SettingItem>
-        <SettingItem title={getString('settings_show_shorts')} disabled={!shortsContent || isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_SHOW_SHORTS)}><ToggleSwitch checked={subsShowShorts} onChange={setSubsShowShorts} disabled={!shortsContent || isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_SHOW_SHORTS)} /></SettingItem>
-        <SettingItem title={getString('settings_show_live')} disabled={isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_SHOW_LIVE)}><ToggleSwitch checked={subsShowLive} onChange={setSubsShowLive} disabled={isSettingDisabledUntilWired(SETTINGS.SUBSCRIPTION_SHOW_LIVE)} /></SettingItem>
-        <SettingItem title={getString('settings_hide_unplayable')} description={getString('settings_hide_unplayable_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.HIDE_UNPLAYABLE_SUBSCRIPTIONS)}><ToggleSwitch checked={subsHideUnplayable} onChange={setSubsHideUnplayable} disabled={isSettingDisabledUntilWired(SETTINGS.HIDE_UNPLAYABLE_SUBSCRIPTIONS)} /></SettingItem>
+        <SettingItem title={getString('settings_refresh_startup')} description={getString('settings_refresh_startup_desc')}><ToggleSwitch checked={subsRefresh} onChange={setSubsRefresh} /></SettingItem>
+        <SettingItem title={getString('settings_show_videos')}><ToggleSwitch checked={subsShowVideos} onChange={setSubsShowVideos} /></SettingItem>
+        <SettingItem title={getString('settings_show_shorts')} disabled={!shortsContent}><ToggleSwitch checked={subsShowShorts} onChange={setSubsShowShorts} disabled={!shortsContent} /></SettingItem>
+        <SettingItem title={getString('settings_show_live')}><ToggleSwitch checked={subsShowLive} onChange={setSubsShowLive} /></SettingItem>
+        <SettingItem title={getString('settings_hide_unplayable')} description={getString('settings_hide_unplayable_desc')}><ToggleSwitch checked={subsHideUnplayable} onChange={setSubsHideUnplayable} /></SettingItem>
         <SettingItem title={getString('settings_subs_collaborations')} description={getString('settings_subs_collaborations_desc')}><ToggleSwitch checked={subsCollaborations} onChange={setSubsCollaborations} /></SettingItem>
         <SettingItem title={getString('settings_subs_checked_count')} description={getString('settings_subs_checked_count_desc')}><ToggleSwitch checked={subsCheckedCount} onChange={setSubsCheckedCount} /></SettingItem>
         <SettingItem title={getString('settings_subs_posts_chip')} description={getString('settings_subs_posts_chip_desc')}><ToggleSwitch checked={postsChip} onChange={setPostsChip} /></SettingItem>

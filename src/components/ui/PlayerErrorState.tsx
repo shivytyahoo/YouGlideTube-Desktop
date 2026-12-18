@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, RotateCcw, Copy, ExternalLink, Check } from "lucide-react";
+import { AlertTriangle, RotateCcw, Copy, ExternalLink, Check, Save } from "lucide-react";
 import { getString } from "../../lib/i18n/index";
 import type { PlayerErrorInfo } from "../../lib/playerError";
 import { UpcomingCountdown } from "./UpcomingCountdown";
@@ -8,6 +8,8 @@ export interface PlayerErrorStateProps {
   error: PlayerErrorInfo;
   onRetry?: () => void;
   onCopyLogs?: () => Promise<boolean> | boolean | void;
+  /** Saves the same diagnostics report to a file the viewer picks. */
+  onSaveLogs?: () => Promise<boolean> | boolean | void;
   onOpenInBrowser?: () => void;
   /** Opens sign-in, for failures a signed-in account can clear (login-required, age-restricted). */
   onSignIn?: () => void;
@@ -26,6 +28,7 @@ export function PlayerErrorState({
   error,
   onRetry,
   onCopyLogs,
+  onSaveLogs,
   onOpenInBrowser,
   onSignIn,
   variant = "overlay",
@@ -33,10 +36,12 @@ export function PlayerErrorState({
   upcomingAction,
 }: PlayerErrorStateProps) {
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const showRetry = error.retryable && Boolean(onRetry);
   const showOpen = error.canOpenInBrowser && Boolean(onOpenInBrowser);
   const showCopy = Boolean(onCopyLogs);
+  const showSave = Boolean(onSaveLogs);
   // A signed-in account is the fix for these two, so sign-in leads the actions.
   const showSignIn =
     (error.kind === "loginRequired" || error.kind === "ageRestricted") && Boolean(onSignIn);
@@ -47,6 +52,14 @@ export function PlayerErrorState({
     if (result === false) return;
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleSave = async () => {
+    if (!onSaveLogs) return;
+    const result = await onSaveLogs();
+    if (result === false) return;
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 2000);
   };
 
   const compact = variant === "compact";
@@ -74,6 +87,16 @@ export function PlayerErrorState({
         >
           {copied ? <Check size={iconSize} /> : <Copy size={iconSize} />}
           {copied ? getString("player_error_logs_copied") : getString("player_error_copy_logs")}
+        </button>
+      )}
+      {showSave && (
+        <button
+          type="button"
+          onClick={() => void handleSave()}
+          className={`${ACTION_QUIET} ${btnSize}`}
+        >
+          {saved ? <Check size={iconSize} /> : <Save size={iconSize} />}
+          {saved ? getString("diagnostics_saved") : getString("diagnostics_save")}
         </button>
       )}
       {showOpen && (

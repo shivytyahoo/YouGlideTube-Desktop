@@ -5,6 +5,7 @@ import {
   autoRepresentationToSwitchTo,
   droppedLastAdaptationSet,
   droppedLastAudioAdaptationSet,
+  isHdrRepresentation,
   nearestSupportedQuality,
   pickAutoVideoTrack,
   representationLabel,
@@ -28,14 +29,22 @@ describe("pickAutoVideoTrack", () => {
     expect(pickAutoVideoTrack([h264, vp9], "H.264")?.id).toBe(vp9.id);
   });
 
-  it("stays on H.264 when nothing goes higher", () => {
+  it("takes the lightest set when nothing goes higher", () => {
     const vp91080 = track("video-vp9-webm", "vp09.00.10.08", [1080]);
-    expect(pickAutoVideoTrack([h264, vp91080], "Auto")?.id).toBe(h264.id);
+    expect(pickAutoVideoTrack([h264, vp91080], "Auto")?.id).toBe(vp91080.id);
   });
 
-  it("settles a tie by the preferred codec, then the most widely decoded", () => {
-    expect(pickAutoVideoTrack([h264, av1, vp9], "H.264")?.id).toBe(vp9.id);
+  it("settles a tie by an explicit preferred codec, then the lightest", () => {
+    // H.264 does not reach the top height here, so the lightest top set wins.
+    expect(pickAutoVideoTrack([h264, av1, vp9], "H.264")?.id).toBe(av1.id);
     expect(pickAutoVideoTrack([h264, av1, vp9], "AV1")?.id).toBe(av1.id);
+    expect(pickAutoVideoTrack([h264, av1, vp9], "VP9")?.id).toBe(vp9.id);
+    expect(pickAutoVideoTrack([h264, av1, vp9], "Auto")?.id).toBe(av1.id);
+  });
+
+  it("keeps an explicit H.264 choice at a height it reaches", () => {
+    const vp91080 = track("video-vp9-webm", "vp09.00.10.08", [1080]);
+    expect(pickAutoVideoTrack([h264, vp91080], "H.264")?.id).toBe(h264.id);
   });
 
   it("leaves HDR out, even when it reaches higher", () => {
@@ -54,7 +63,7 @@ describe("pickAutoVideoTrack", () => {
   it("settles a tie by the fallback codec when the preferred codec is absent", () => {
     expect(pickAutoVideoTrack([av1, vp9], "H.264", "AV1")?.id).toBe(av1.id);
     expect(pickAutoVideoTrack([av1, vp9], "H.264", "VP9")?.id).toBe(vp9.id);
-    expect(pickAutoVideoTrack([av1, vp9], "H.264")?.id).toBe(vp9.id);
+    expect(pickAutoVideoTrack([av1, vp9], "H.264")?.id).toBe(av1.id);
   });
 });
 
@@ -145,5 +154,23 @@ describe("droppedLastAudioAdaptationSet", () => {
       adaptationSet: { contentType: "video" },
       remainingAdaptationSets: [{ contentType: "audio" }],
     })).toBe(false);
+  });
+});
+
+describe("isHdrRepresentation", () => {
+  const qualities = [
+    { id: "315", qualityLabel: "2160p", isHdr: false },
+    { id: "337", qualityLabel: "2160p HDR", isHdr: true },
+  ] as StreamVariant[];
+
+  it("reads HDR from the playing representation's row", () => {
+    expect(isHdrRepresentation({ id: "337", height: 2160 }, qualities)).toBe(true);
+    expect(isHdrRepresentation({ id: "315", height: 2160 }, qualities)).toBe(false);
+  });
+
+  it("falls back to the label for an unlisted representation", () => {
+    expect(isHdrRepresentation({ id: "999", height: 1080 }, qualities)).toBe(false);
+    expect(isHdrRepresentation(null, qualities)).toBe(false);
+    expect(isHdrRepresentation(undefined, qualities)).toBe(false);
   });
 });

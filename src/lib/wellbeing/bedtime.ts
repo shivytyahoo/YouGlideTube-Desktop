@@ -33,3 +33,17 @@ export function sleepWindowMs(start: string, end: string): number | null {
   if (from === null || to === null) return null;
   return (((to - from) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES * 60_000;
 }
+
+/**
+ * Whether `nowMs` falls inside the sleep window from `start` to `end`,
+ * wrapping past midnight (23:00 to 07:00 covers the small hours). A window
+ * whose start equals its end is empty, never the whole day.
+ */
+export function isInSleepWindow(start: string, end: string, nowMs: number): boolean {
+  const from = minutesOf(start);
+  const to = minutesOf(end);
+  if (from === null || to === null || from === to) return false;
+  const now = new Date(nowMs);
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  return from < to ? minutes >= from && minutes < to : minutes >= from || minutes < to;
+}

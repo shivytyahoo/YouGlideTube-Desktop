@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamVariant } from "../../types/video";
 import { selectPreferredStreamVariant } from "./playerRuntime";
 
@@ -23,16 +23,24 @@ const variants = [
   variant("av1-hdr-4320", 4320, "av01.0.17M.10", "4320p HDR"),
 ];
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 const pick = (quality: string, codec: string) =>
   selectPreferredStreamVariant(variants, quality, codec, true)?.id;
 
 describe("selectPreferredStreamVariant", () => {
-  it("keeps the default 1080p on H.264", () => {
+  it("keeps an explicit H.264 choice at 1080p", () => {
     expect(pick("1080p", "H.264")).toBe("h264-1080");
   });
 
-  it("reaches a 4K preference even with H.264 preferred", () => {
-    expect(pick("2160p", "H.264")).toBe("vp9-2160");
+  it("takes the lightest codec at the height on Auto", () => {
+    expect(pick("1080p", "Auto")).toBe("av1-1080");
+  });
+
+  it("reaches a 4K preference even with H.264 preferred, on the lightest row there", () => {
+    expect(pick("2160p", "H.264")).toBe("av1-2160");
   });
 
   it("uses the preferred codec at the chosen height", () => {
@@ -41,11 +49,26 @@ describe("selectPreferredStreamVariant", () => {
   });
 
   it("doesn't pick HDR when the same resolution has a normal row", () => {
-    expect(pick("2160p", "Auto")).toBe("vp9-2160");
+    expect(pick("2160p", "Auto")).toBe("av1-2160");
   });
 
   it("picks HDR when nothing else reaches that resolution", () => {
     expect(pick("4320p", "Auto")).toBe("av1-hdr-4320");
+  });
+
+  it("breaks a same-height, same-codec tie by the lowest bitrate", () => {
+    const rows = [
+      { ...variant("heavy", 1080, "av01.0.08M.08"), bitrate: 4_000_000 },
+      { ...variant("light", 1080, "av01.0.08M.08"), bitrate: 1_500_000 },
+    ] as StreamVariant[];
+    expect(selectPreferredStreamVariant(rows, "1080p", "Auto", true)?.id).toBe("light");
+  });
+
+  it("falls back to H.264 when MSE cannot decode the lighter codecs", () => {
+    vi.stubGlobal("MediaSource", {
+      isTypeSupported: (mime: string) => mime.includes("avc1"),
+    });
+    expect(pick("1080p", "Auto")).toBe("h264-1080");
   });
 
   it("leaves Auto to the player", () => {

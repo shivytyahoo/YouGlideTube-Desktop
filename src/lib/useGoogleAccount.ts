@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { refreshHomeFeed } from "./api/homeFeed";
+import { clearHomeFeed, refreshHomeFeed } from "./api/homeFeed";
 import {
   addAccount,
   listAccounts,
@@ -24,6 +24,18 @@ export const GOOGLE_SIGN_IN_CANCELLED_EVENT = "google-sign-in-cancelled";
 export const GOOGLE_ACCOUNT_SWITCHED_EVENT = "google-account-switched";
 
 export type GoogleAccountStatus = "signed-out" | "signing-in" | "signed-in";
+
+/**
+ * The account changed, so Home's feed, chips and continuation from the
+ * old account state are forgotten before the reload: a guest feed never
+ * paints signed in, and the signed-in server feed never paints as guest.
+ */
+function reloadHomeForAccount() {
+  void (async () => {
+    await clearHomeFeed().catch(() => undefined);
+    await refreshHomeFeed().catch(() => undefined);
+  })();
+}
 
 /**
  * The signed-in account as `account/account_menu` reports it (Android's
@@ -86,6 +98,9 @@ export function invokeErrorMessage(error: unknown): string {
  */
 export function useGoogleAccount() {
   const [status, setStatus] = useState<GoogleAccountStatus>("signed-out");
+  // False until the first status read lands, so a signed-in feed never
+  // flashes the guest state.
+  const [statusKnown, setStatusKnown] = useState(false);
   const [account, setAccount] = useState<GoogleAccountInfo | null>(null);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +138,7 @@ export function useGoogleAccount() {
         account?: GoogleAccountInfo;
       }>("get_auth_status");
       setStatus(signedIn ? "signed-in" : "signed-out");
+      setStatusKnown(true);
       setAccount(cached ?? null);
       // Backfill the display identity whenever the cached one has no
       // displayable name — not just when it is absent. An identity with
@@ -131,6 +147,7 @@ export function useGoogleAccount() {
       if (signedIn && !googleAccountDisplayName(cached ?? null)) void refreshAccount();
     } catch {
       // Backend unavailable: keep the last known state.
+      setStatusKnown(true);
     }
   }, [refreshAccount]);
 
@@ -146,9 +163,10 @@ export function useGoogleAccount() {
           listen(GOOGLE_SIGN_IN_COMPLETED_EVENT, () => {
             if (disposed) return;
             setStatus("signed-in");
+            setStatusKnown(true);
             setError(null);
             // The feed is server-driven: reload it signed-in.
-            void refreshHomeFeed().catch(() => undefined);
+            reloadHomeForAccount();
             void refreshAccount();
             void refreshAccounts();
           }),
@@ -166,7 +184,7 @@ export function useGoogleAccount() {
             }
             void refreshStatus();
             void refreshAccounts();
-            void refreshHomeFeed().catch(() => undefined);
+            reloadHomeForAccount();
             void refreshAccount();
           }),
           listen<string>(GOOGLE_SIGN_IN_FAILED_EVENT, (event) => {
@@ -273,7 +291,7 @@ export function useGoogleAccount() {
       setAccount(accountSummaryToInfo(summary));
       setStatus("signed-in");
       void refreshAccounts();
-      void refreshHomeFeed().catch(() => undefined);
+      reloadHomeForAccount();
       void refreshAccount();
       return true;
     } catch (caught) {
@@ -300,7 +318,7 @@ export function useGoogleAccount() {
         setStatus("signed-out");
       }
       void refreshAccounts();
-      void refreshHomeFeed().catch(() => undefined);
+      reloadHomeForAccount();
       return true;
     } catch (caught) {
       setError(invokeErrorMessage(caught));
@@ -321,7 +339,7 @@ export function useGoogleAccount() {
       setError(null);
       await refreshStatus();
       void refreshAccounts();
-      void refreshHomeFeed().catch(() => undefined);
+      reloadHomeForAccount();
       return true;
     } catch (caught) {
       setError(invokeErrorMessage(caught));
@@ -331,6 +349,7 @@ export function useGoogleAccount() {
 
   return {
     status,
+    statusKnown,
     account,
     accounts,
     error,

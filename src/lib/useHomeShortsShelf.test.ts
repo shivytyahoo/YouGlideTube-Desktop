@@ -20,7 +20,7 @@ const { useAppSettingsStore } = await import("../store/useAppSettingsStore");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const item = (id: string) => ({ id, title: id, channelName: "c", channelId: null, thumbnailUrl: "" });
+const item = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: id, channelName: "c", channelId: null, thumbnailUrl: "", ...extra });
 let shelf: ReturnType<typeof useHomeShortsShelf>;
 let root: Root;
 function Probe({ enabled }: { enabled: boolean }) {
@@ -32,7 +32,7 @@ const render = (enabled: boolean) => act(async () => root.render(createElement(P
 beforeEach(() => {
   forgetHomeShortsShelf();
   getShortsFeed.mockReset();
-  useAppSettingsStore.setState({ loaded: true });
+  useAppSettingsStore.setState({ loaded: true, values: {} });
   root = createRoot(document.createElement("div"));
 });
 afterEach(() => act(async () => root.unmount()));
@@ -75,5 +75,21 @@ describe("useHomeShortsShelf", () => {
     await render(true);
     expect(shelf.map((s) => s.id)).toEqual(["a"]);
     warn.mockRestore();
+  });
+});
+
+describe("useHomeShortsShelf AI Filter", () => {
+  it("keeps a disclosed Short while the filter is off and drops it while on", async () => {
+    getShortsFeed.mockResolvedValue({
+      items: [item("ai", { isAiDisclosed: true }), item("plain")],
+      continuation: null,
+    });
+    await render(true);
+    expect(shelf.map((s) => s.id)).toEqual(["ai", "plain"]);
+    expect(shelf[0]?.isAiDisclosed).toBe(true);
+    await act(async () =>
+      useAppSettingsStore.setState({ values: { ai_filter: "true" } }),
+    );
+    expect(shelf.map((s) => s.id)).toEqual(["plain"]);
   });
 });

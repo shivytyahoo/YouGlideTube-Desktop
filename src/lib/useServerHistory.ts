@@ -317,8 +317,19 @@ export function useServerHistory() {
       })
       .catch(() => undefined);
     // The active account changed: the history belongs to the new account now.
-    listen(GOOGLE_ACCOUNT_SWITCHED_EVENT, () => {
+    listen<unknown>(GOOGLE_ACCOUNT_SWITCHED_EVENT, (event) => {
       if (!active) return;
+      if (!event.payload) {
+        setStatus("signed-out");
+        serverEntriesRef.current = [];
+        continuationRef.current = null;
+        clearTokenRef.current = null;
+        setHasMore(false);
+        setError(null);
+        setLoading(false);
+        applyMerged([]);
+        return;
+      }
       setStatus("signed-in");
       void loadPage(null, false);
     })
@@ -331,7 +342,7 @@ export function useServerHistory() {
       stop?.();
       stopSwitched?.();
     };
-  }, [loadPage]);
+  }, [applyMerged, loadPage]);
 
   return {
     status,

@@ -34,11 +34,6 @@ export function speechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** Whether this webview exposes a speech recognizer at all. */
-export function isVoiceSearchAvailable(): boolean {
-  return speechRecognitionCtor() !== null;
-}
-
 export interface VoiceSearchHandle {
   stop: () => void;
 }

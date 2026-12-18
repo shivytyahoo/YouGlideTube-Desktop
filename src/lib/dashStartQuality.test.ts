@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  autoMaxBitrateKbps,
   manifestVideoTracks,
   pickDashStart,
   readMeasuredSpeedKbps,
@@ -188,5 +189,23 @@ describe("measured speed", () => {
     });
     expect(readMeasuredSpeedKbps()).toBeNull();
     expect(() => recordVideoSegmentSpeed(segment(MB, 1000))).not.toThrow();
+  });
+});
+
+describe("autoMaxBitrateKbps", () => {
+  it("caps Auto at the measured throughput with 1.5x headroom", () => {
+    expect(autoMaxBitrateKbps(15_000)).toBe(10_000);
+    expect(autoMaxBitrateKbps(7_500)).toBe(5_000);
+  });
+
+  it("leaves Auto uncapped until a measurement exists", () => {
+    expect(autoMaxBitrateKbps(null)).toBe(-1);
+    expect(autoMaxBitrateKbps(undefined)).toBe(-1);
+    expect(autoMaxBitrateKbps(0)).toBe(-1);
+    expect(autoMaxBitrateKbps(Number.NaN)).toBe(-1);
+  });
+
+  it("never caps below a playable floor on a very slow reading", () => {
+    expect(autoMaxBitrateKbps(1)).toBe(1);
   });
 });

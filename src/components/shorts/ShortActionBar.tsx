@@ -107,7 +107,7 @@ export function ShortActionBar({
   const saved = signedIn ? savedToWatchLater : savedToLibrary;
   const fetchedAvatar = useChannelAvatar(short.channelId ?? null);
   const discAvatar = useProxiedImageUrl(
-    upgradeAvatarUrl(short.channelAvatarUrl ?? fetchedAvatar),
+    short.soundThumbnailUrl ?? upgradeAvatarUrl(short.channelAvatarUrl ?? fetchedAvatar),
   );
   const resolvedCommentCountText = formatCount(commentCountText ?? short.commentCountText) || getString('settings_comments');
   const originalTitle = useOriginalTitle(short.id);

@@ -4,6 +4,8 @@ import { getString } from "../../lib/i18n/index";
 import { upgradeCommunityPostImageUrl } from "../../lib/thumbnails";
 import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { useRichTargetHandler } from "../../lib/useRichTargetHandler";
+import { voteOnPost } from "../../lib/api/youtube";
+import { useUiStore } from "../../store/useUiStore";
 import type { PollChoice, PostAttachment as Attachment, QuizChoice, VideoSummary } from "../../types/video";
 import { useOriginalTitle } from "../../lib/useOriginalTitle";
 import { joinIsolated } from "../../lib/direction";
@@ -51,30 +53,65 @@ function Gallery({ urls }: { urls: string[] }) {
 }
 
 function Poll({ choices, totalVotesText }: { choices: PollChoice[]; totalVotesText?: string | null }) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const votable = choices.some((choice) => choice.voteAction);
+  const vote = async (index: number) => {
+    const action = choices[index]?.voteAction;
+    if (!action || busy || picked !== null) return;
+    setBusy(true);
+    try {
+      await voteOnPost(action);
+      setPicked(index);
+    } catch {
+      useUiStore.getState().showToast({ variant: "error", message: getString("post_poll_vote_failed") });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="mb-4 space-y-2">
-      {choices.map((choice) => (
-        <div
-          key={choice.text}
-          className="relative overflow-hidden rounded-lg border border-chrome-neutral-800 px-3 py-2 text-sm text-chrome-neutral-100"
-        >
-          {choice.voteRatio != null && (
-            <div
-              className="absolute inset-y-0 start-0 bg-surface-container-high"
-              style={{ width: `${Math.round(choice.voteRatio * 100)}%` }}
-            />
-          )}
-          <div className="relative flex items-center justify-between gap-3">
-            <span dir="auto">{choice.text}</span>
+      {choices.map((choice, index) => {
+        const row = (
+          <>
             {choice.voteRatio != null && (
-              <span className="shrink-0 font-semibold text-chrome-neutral-300">
-                {Math.round(choice.voteRatio * 100)}%
-              </span>
+              <div
+                className="absolute inset-y-0 start-0 bg-surface-container-high"
+                style={{ width: `${Math.round(choice.voteRatio * 100)}%` }}
+              />
             )}
+            <div className="relative flex items-center justify-between gap-3">
+              <span dir="auto">{choice.text}</span>
+              {picked === index ? (
+                <CheckCircle2 size={18} className="shrink-0 text-[var(--color-primary)]" />
+              ) : choice.voteRatio != null ? (
+                <span className="shrink-0 font-semibold text-chrome-neutral-300">
+                  {Math.round(choice.voteRatio * 100)}%
+                </span>
+              ) : null}
+            </div>
+          </>
+        );
+        const className =
+          "relative block w-full overflow-hidden rounded-lg border border-chrome-neutral-800 px-3 py-2 text-start text-sm text-chrome-neutral-100";
+        return choice.voteAction && picked === null ? (
+          <button
+            key={choice.text}
+            type="button"
+            disabled={busy}
+            onClick={() => void vote(index)}
+            className={`${className} transition-colors hover:bg-surface-container-high disabled:opacity-60`}
+          >
+            {row}
+          </button>
+        ) : (
+          <div key={choice.text} className={className}>
+            {row}
           </div>
-        </div>
-      ))}
+        );
+      })}
       {totalVotesText && <p className="text-xs text-chrome-neutral-500">{totalVotesText}</p>}
+      {!votable && <p className="text-xs text-chrome-neutral-500">{getString("post_poll_view_only")}</p>}
     </div>
   );
 }
@@ -82,6 +119,11 @@ function Poll({ choices, totalVotesText }: { choices: PollChoice[]; totalVotesTe
 /** A quiz keeps its answer hidden until a choice is picked, as on the site. */
 function Quiz({ choices, totalVotesText }: { choices: QuizChoice[]; totalVotesText?: string | null }) {
   const [picked, setPicked] = useState<number | null>(null);
+  const pick = (index: number) => {
+    setPicked(index);
+    const action = choices[index]?.voteAction;
+    if (action) void voteOnPost(action).catch(() => undefined);
+  };
   const answer = picked === null ? null : choices[picked];
   return (
     <div className="mb-4 space-y-2">
@@ -97,7 +139,7 @@ function Quiz({ choices, totalVotesText }: { choices: QuizChoice[]; totalVotesTe
             key={choice.text}
             type="button"
             disabled={picked !== null}
-            onClick={() => setPicked(index)}
+            onClick={() => pick(index)}
             className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start text-sm text-chrome-neutral-100 transition-colors ${tone}`}
           >
             <span dir="auto">{choice.text}</span>

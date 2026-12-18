@@ -22,7 +22,6 @@ export interface SubscriptionGroup {
 }
 
 interface FollowOptions {
-  learn?: boolean;
   /** A music artist, which the Android app files apart from video channels. */
   isMusic?: boolean;
 }
@@ -48,11 +47,10 @@ interface SubscriptionState {
    */
   recentlyUnsubscribedIds: Set<string>;
   loadSubscriptions: () => Promise<void>;
-  /** `learn` tells the recommendation engine; bulk imports and music artists leave it off. */
   subscribe: (channelId: string, channelName: string, avatarUrl?: string, options?: FollowOptions) => Promise<void>;
-  unsubscribe: (channelId: string, options?: FollowOptions) => Promise<UnsubscribedChannel | null>;
+  unsubscribe: (channelId: string) => Promise<UnsubscribedChannel | null>;
   /** Undoes an unsubscribe, with a fresh timestamp so the tombstone it left loses on every device. */
-  restoreSubscription: (removed: UnsubscribedChannel, options?: FollowOptions) => Promise<void>;
+  restoreSubscription: (removed: UnsubscribedChannel) => Promise<void>;
   updateSubscription: (channelId: string, updates: Partial<Omit<SubscribedChannel, "id">>) => Promise<void>;
   mergeSubscriptions: (updates: Record<string, Partial<Omit<SubscribedChannel, "id">>>) => Promise<void>;
   loadSubscriptionGroups: () => Promise<void>;
@@ -190,11 +188,9 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
     ];
     set({ subscriptions: updated });
     await persistSubscriptions(updated);
-    if (options?.learn) {
-    }
   },
 
-  unsubscribe: async (channelId, options) => {
+  unsubscribe: async (channelId) => {
     const { subscriptions, subscriptionGroups } = get();
     const cleanId = cleanChannelId(channelId);
     const removed = subscriptions.find((c) => c.id === cleanId) ?? null;
@@ -217,12 +213,10 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
     set({ recentlyUnsubscribedIds: ids });
     set({ subscriptionGroups: updatedGroups });
     await persistGroups(updatedGroups);
-    if (options?.learn) {
-    }
     return removed ? { channel: removed, groupNames } : null;
   },
 
-  restoreSubscription: async ({ channel, groupNames }, options) => {
+  restoreSubscription: async ({ channel, groupNames }) => {
     const { subscriptions, subscriptionGroups } = get();
     await clearTombstone(channel.id);
     if (get().recentlyUnsubscribedIds.has(channel.id)) {
@@ -241,8 +235,6 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
       );
       set({ subscriptionGroups: updatedGroups });
       await persistGroups(updatedGroups);
-    }
-    if (options?.learn) {
     }
   },
 

@@ -1,3 +1,4 @@
+use crate::models::rich_text::RichText;
 use crate::models::video::VideoSummary;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,9 @@ pub struct ChannelSummary {
 #[serde(rename_all = "camelCase")]
 pub struct PollChoice {
     pub text: String,
+    /// The endpoint JSON that votes for this choice, when the post carries one.
+    #[serde(default)]
+    pub vote_action: Option<String>,
     /// Share of the votes from 0 to 1, when the post shows results.
     pub vote_ratio: Option<f64>,
     pub vote_count_text: Option<String>,
@@ -42,6 +46,8 @@ pub struct PollChoice {
 #[serde(rename_all = "camelCase")]
 pub struct QuizChoice {
     pub text: String,
+    #[serde(default)]
+    pub vote_action: Option<String>,
     pub is_correct: bool,
     pub explanation: Option<String>,
 }
@@ -76,6 +82,9 @@ pub struct PostSummary {
     pub author_channel_id: Option<String>,
     pub author_avatar: Option<String>,
     pub text_content: Option<String>,
+    /// The post text with its links (mentions included), when the server sent them.
+    #[serde(default)]
+    pub text_rich: Option<RichText>,
     pub attachment: Option<PostAttachment>,
     pub likes_count_text: Option<String>,
     pub comment_count_text: Option<String>,
@@ -206,6 +215,8 @@ pub struct ChannelLink {
 #[serde(rename_all = "camelCase")]
 pub struct ChannelAbout {
     pub description: Option<String>,
+    #[serde(default)]
+    pub description_rich: Option<RichText>,
     pub country_text: Option<String>,
     pub joined_date_text: Option<String>,
     pub view_count_text: Option<String>,

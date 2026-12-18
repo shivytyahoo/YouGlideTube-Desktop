@@ -18,6 +18,13 @@ describe("linkifyPlain", () => {
     expect(rich.spans[0]?.target.kind).toBe("url");
   });
 
+  it("links a mention to its channel handle, not an email address", () => {
+    const rich = linkifyPlain("thanks @SomeChannel and mail a@b.com");
+    expect(rich.spans.map((span) => span.target)).toEqual([
+      { kind: "url", url: "https://www.youtube.com/@SomeChannel" },
+    ]);
+  });
+
   it("does not take numbers or anchors for hashtags", () => {
     expect(linkifyPlain("issue #123 and a#b").spans).toEqual([]);
   });

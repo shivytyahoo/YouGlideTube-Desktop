@@ -3,7 +3,7 @@ import { createComment, createCommentReply, deleteComment as deleteCommentApi, g
 import { logToBackend } from "./diagnostics";
 import { normalizeBackendError } from "./api/errors";
 import { formatCount } from "./utils";
-import type { Comment, CommentSort } from "../types/video";
+import type { Comment, CommentSort, CommentsResponse } from "../types/video";
 
 interface UseVideoCommentsOptions {
   postId?: string | null;
@@ -11,6 +11,15 @@ interface UseVideoCommentsOptions {
   /** The viewer's own display identity, for a reply shown before the server
    * row arrives; null when signed out or unknown. */
   ownIdentity?: { name?: string | null; thumbnailUrl?: string | null } | null;
+}
+
+// The Short player reads the comment count and the panel then opens the
+// same list: the first page is shared for a minute instead of fetched twice.
+const firstPageCache = new Map<string, { at: number; response: CommentsResponse }>();
+const FIRST_PAGE_CACHE_MS = 60_000;
+
+export function clearVideoCommentsCache(): void {
+  firstPageCache.clear();
 }
 
 export function useVideoComments(videoId: string | undefined, options: UseVideoCommentsOptions = {}) {
@@ -74,9 +83,7 @@ export function useVideoComments(videoId: string | undefined, options: UseVideoC
     if (!sourceId) return;
 
     let cancelled = false;
-    setLoading(true);
-    fetchComments(sortToken)
-      .then((res) => {
+    const applyResponse = (res: CommentsResponse) => {
         if (cancelled) return;
         setComments(res.comments || []);
         setNextPageToken(res.nextPageToken || null);
@@ -85,6 +92,29 @@ export function useVideoComments(videoId: string | undefined, options: UseVideoC
         if (res.sortOptions?.length) setSortOptions(res.sortOptions);
         if (res.createCommentParams) setCreateCommentParams(res.createCommentParams);
         setDisabled(Boolean(res.commentsDisabled));
+    };
+    const cached =
+      !sortToken && reloadNonce === 0 ? firstPageCache.get(sourceKey) : undefined;
+    if (cached && Date.now() - cached.at < FIRST_PAGE_CACHE_MS) {
+      applyResponse(cached.response);
+      setLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+    setLoading(true);
+    fetchComments(sortToken)
+      .then((res) => {
+        if (!sortToken) {
+          firstPageCache.delete(sourceKey);
+          firstPageCache.set(sourceKey, { at: Date.now(), response: res });
+          while (firstPageCache.size > 20) {
+            const oldest = firstPageCache.keys().next().value;
+            if (oldest === undefined) break;
+            firstPageCache.delete(oldest);
+          }
+        }
+        applyResponse(res);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -221,13 +251,30 @@ export function useVideoComments(videoId: string | undefined, options: UseVideoC
             [ancestorId]: [...(prev[ancestorId] || []), localReply],
           }));
           const ancestor = comments.find((comment) => comment.id === ancestorId);
-          if (ancestor?.continuationToken) {
+          let threadToken = ancestor?.continuationToken ?? null;
+          if (!threadToken) {
+            // A first reply: the ancestor carried no thread token yet.
+            // Reloading the top level earns one, so the local stand-in can
+            // still be swapped for the server row with its edit/delete tokens.
             try {
-              const res = await fetchComments(ancestor.continuationToken);
+              const top = await fetchComments(sortToken);
+              threadToken =
+                (top.comments || []).find((row) => row.id === ancestorId)
+                  ?.continuationToken ?? null;
+            } catch {
+              threadToken = null;
+            }
+          }
+          if (threadToken) {
+            try {
+              const res = await fetchComments(threadToken);
               setReplies((prev) => {
                 const thread = prev[ancestorId] ?? [];
                 const serverRow = (res.comments || []).find(
-                  (row) => row.isOwn && row.text.trim() === body,
+                  (row) =>
+                    row.text.trim() === body &&
+                    (row.isOwn ||
+                      (!!ownIdentity?.name && row.author === ownIdentity.name)),
                 );
                 const seen = new Set(thread.map((row) => row.id));
                 const merged = [...thread];
@@ -263,7 +310,7 @@ export function useVideoComments(videoId: string | undefined, options: UseVideoC
         setPosting(false);
       }
     },
-    [ancestorIdOf, comments, fetchComments, ownIdentity, posting, replies],
+    [ancestorIdOf, comments, fetchComments, ownIdentity, posting, replies, sortToken],
   );
 
   /** Deletes one of the viewer's own comments, wherever it sits in the list.

@@ -174,7 +174,6 @@ export function useCombinedSearch(
   const filtersRef = useRef(filters);
   const exactRef = useRef(exact);
   const hasNextRef = useRef(false);
-  const learnedQueryRef = useRef<string | null>(null);
   const fetchingRef = useRef(false);
   const musicEnabled = useMusicEnabled();
   const musicRef = useRef(musicEnabled);
@@ -207,10 +206,6 @@ export function useCombinedSearch(
       const seq = ++seqRef.current;
       const alive = () => seq === seqRef.current;
 
-      if (mode === 'reset' && q !== learnedQueryRef.current && (category === 'all' || category === 'videos' || category === 'live')) {
-        learnedQueryRef.current = q;
-      }
-
       if (mode === 'reset') {
         setIsLoading(true);
         setError(null);
@@ -225,6 +220,39 @@ export function useCombinedSearch(
       }
 
       try {
+        if (category === 'all' && mode === 'next') {
+          // All pages endlessly on the YouTube side: the music shelves
+          // and top result from the first page stay, videos append.
+          const res = await searchVideos({
+            query: q,
+            pageToken: ytTokenRef.current,
+            exact: exactRef.current,
+          });
+          if (!alive()) return;
+          ytTokenRef.current = res.nextPageToken ?? null;
+          setNext(Boolean(res.nextPageToken));
+          setResults((prev) => {
+            const page = videoSections(res, {
+              lastVideoId: prev.videos[prev.videos.length - 1]?.id ?? null,
+              videoIds: new Set([...prev.videos, ...prev.live].map((video) => video.id)),
+              shortIds: new Set(prev.shorts.map((short) => short.id)),
+            });
+            return {
+              ...prev,
+              videos: dedupe(
+                [...prev.videos, ...page.videos.filter((v) => !v.isLive)],
+                (v) => v.id,
+              ),
+              live: dedupe([...prev.live, ...page.videos.filter((v) => v.isLive)], (v) => v.id),
+              shorts: dedupe([...prev.shorts, ...page.shorts], (v) => v.id),
+              shortsShelves: [...prev.shortsShelves, ...page.shortsShelves],
+              shelves: [...prev.shelves, ...page.shelves],
+              postShelves: [...prev.postShelves, ...page.postShelves],
+            };
+          });
+          return;
+        }
+
         if (category === 'all') {
           const [ytRes, musicRes] = await Promise.allSettled([
             searchVideos({ query: q, exact: exactRef.current }),
@@ -240,8 +268,9 @@ export function useCombinedSearch(
           const bucket = bucketMusicSections(summaries);
           const channels = yt?.channels ?? [];
 
-          // The "All" view is a bounded set of shelves — no infinite scroll.
-          setNext(false);
+          ytTokenRef.current =
+            ytRes.status === 'fulfilled' ? (ytRes.value.nextPageToken ?? null) : null;
+          setNext(Boolean(ytTokenRef.current));
           setResults(
             dedupeTopFromBuckets({
               ...emptyResults(),

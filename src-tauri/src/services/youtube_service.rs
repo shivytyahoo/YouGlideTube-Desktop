@@ -53,6 +53,13 @@ impl YoutubeService {
         self.extractor.browse_notifications().await
     }
 
+    /// Every channel the account follows, from the guide.
+    pub async fn browse_guide_subscriptions(
+        &self,
+    ) -> AppResult<Vec<crate::models::channel::ChannelSummary>> {
+        self.extractor.browse_guide_subscriptions().await
+    }
+
     /// Whether the account session exists, for the signed-in-only checks.
     #[must_use]
     pub fn is_signed_in(&self) -> bool {

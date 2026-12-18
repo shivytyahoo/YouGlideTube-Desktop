@@ -136,6 +136,12 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
   checkForUpdates: async (options) => {
     const silent = options?.silent ?? false;
+    // The master notifications switch silences the automatic check; a check
+    // the user pressed for always runs.
+    if (silent) {
+      const master = await getSetting("notifications_enabled").catch(() => null);
+      if (master === "false") return "uptodate";
+    }
     const phase = get().phase;
     if (phase === "checking" || phase === "downloading") return "error";
     if (!(await get().loadSupport()).supported) return "unsupported";

@@ -127,7 +127,7 @@ export function VideoInlinePreview({ videoId, clearTopEnd = false }: VideoInline
       const start = pickDashStart({
         selected: null,
         tracks: manifestVideoTracks((event as { data?: unknown } | null)?.data).filter((track) => !track.codec || supportsCodec(track.codec)),
-        preferredCodec: useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "H.264",
+        preferredCodec: useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto",
         speedKbps: readMeasuredSpeedKbps(),
       });
       if (start.bitrateKbps) player.updateSettings({ streaming: { abr: { initialBitrate: { video: start.bitrateKbps } } } });

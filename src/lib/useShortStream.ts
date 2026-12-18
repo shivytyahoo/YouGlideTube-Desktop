@@ -91,7 +91,7 @@ function sortByShortPreference(variants: StreamVariant[], targetHeight: number |
       codecRank(a.mimeType) - codecRank(b.mimeType) ||
       Number(isMp4(b.mimeType)) - Number(isMp4(a.mimeType)) ||
       Math.abs(aHeight - target) - Math.abs(bHeight - target) ||
-      (b.bitrate ?? 0) - (a.bitrate ?? 0)
+      (a.bitrate ?? 0) - (b.bitrate ?? 0)
     );
   });
 }
@@ -114,10 +114,6 @@ export function pickAdaptiveVideoVariant(info: StreamInfo, qualityIdOrLabel = "7
   return selectPlayableVariant(playableAdaptiveVariants(info), qualityIdOrLabel);
 }
 
-export function pickAdaptiveVideoUrl(info: StreamInfo, qualityIdOrLabel = "720p"): string | null {
-  return pickAdaptiveVideoVariant(info, qualityIdOrLabel)?.localUrl ?? null;
-}
-
 export function pickDirectVariant(info: StreamInfo, qualityIdOrLabel = "auto"): StreamVariant | null {
   const muxed = playableMuxedVariants(info);
   if (qualityIdOrLabel === "auto" || qualityIdOrLabel === "Auto") {
@@ -129,31 +125,6 @@ export function pickDirectVariant(info: StreamInfo, qualityIdOrLabel = "auto"): 
     )[0] ?? null;
   }
   return selectPlayableVariant(muxed, qualityIdOrLabel);
-}
-
-export function pickAdaptiveVideoUrlLegacy(info: StreamInfo): string | null {
-  const variants = (info.variants || [])
-    .filter(
-      (variant) =>
-        variant.isPlayable &&
-        variant.isVideoOnly &&
-        !!variant.localUrl &&
-        canPlayMime(variant.mimeType),
-    )
-    .sort((a, b) => {
-      const aHeight = a.height ?? 0;
-      const bHeight = b.height ?? 0;
-      const aOver = aHeight > TARGET_SHORT_HEIGHT ? 1 : 0;
-      const bOver = bHeight > TARGET_SHORT_HEIGHT ? 1 : 0;
-      return (
-        aOver - bOver ||
-        codecRank(a.mimeType) - codecRank(b.mimeType) ||
-        Number(isMp4(b.mimeType)) - Number(isMp4(a.mimeType)) ||
-        Math.abs(aHeight - TARGET_SHORT_HEIGHT) - Math.abs(bHeight - TARGET_SHORT_HEIGHT) ||
-        (b.bitrate ?? 0) - (a.bitrate ?? 0)
-      );
-    });
-  return variants[0]?.localUrl ?? null;
 }
 
 const playableAudioTracks = (info: StreamInfo): AudioTrack[] =>
@@ -183,10 +154,6 @@ function pickAudioTrack(info: StreamInfo, audioTrackId?: string | null): AudioTr
   const tracks = sortedAudioTracks(playableAudioTracks(info));
   const chosen = audioTrackId ? tracks.find((track) => track.id === audioTrackId) : undefined;
   return chosen ?? tracks[0] ?? null;
-}
-
-export function pickAudioUrl(info: StreamInfo, audioTrackId?: string | null): string | null {
-  return pickAudioTrack(info, audioTrackId)?.localUrl ?? null;
 }
 
 function mseSupports(mime?: string | null): boolean {

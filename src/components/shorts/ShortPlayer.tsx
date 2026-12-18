@@ -64,7 +64,9 @@ export function ShortPlayer({
   const thumbnail = useProxiedImageUrl(short.thumbnailUrl);
   const panelOpen = active && panelState !== "none";
   const { details } = useShortDetails(short.id, active);
-  const { countText: fetchedCommentCountText } = useVideoComments(active ? short.id : undefined);
+  const { countText: fetchedCommentCountText } = useVideoComments(
+    active && !short.commentCountText ? short.id : undefined,
+  );
   const rytdEnabled = useSettingsStore((s) => s.rytdEnabled);
   const ambient = useAmbientSettings();
   const [rydData, setRydData] = useState<RydData | null>(null);

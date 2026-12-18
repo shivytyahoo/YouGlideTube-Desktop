@@ -6,7 +6,6 @@ import { Button } from '../../ui/Button';
 import { useBoolPref, useNumberPref, usePreference } from '../../../lib/usePreference';
 import { getString, type StringKey } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { confirmAction } from '../../../lib/dialogs';
 import { useHistoryStore } from '../../../store/useHistoryStore';
 import {
@@ -100,38 +99,38 @@ export function PrivacyTab() {
       </SettingsGroup>
 
       <SettingsGroup title={getString('deep_glide_mode_title')}>
-        <SettingItem title={getString('deep_glide_mode_title')} description={deepGlideDescription} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_ACTIVE)}>
+        <SettingItem title={getString('deep_glide_mode_title')} description={deepGlideDescription}>
           <ToggleSwitch
             checked={deepGlideActive}
             onChange={(enabled) => {
               void setDeepGlideEnabled(enabled);
             }}
-            disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_ACTIVE)}
+           
           />
         </SettingItem>
         <SettingItem
           title={getString('deep_glide_expire_duration_title')}
           description={getString('deep_glide_expire_duration_subtitle', deepGlideDurationLabel)}
-          disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_EXPIRE_HOURS)}
+         
         >
           <Select
             value={deepGlideExpireHours}
             onChange={setDeepGlideExpireHours}
-            disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_EXPIRE_HOURS)}
+           
             options={DEEP_GLIDE_DURATION_OPTIONS.map((hours) => ({
               value: String(hours),
               label: getDeepGlideDurationLabel(hours),
             }))}
           />
         </SettingItem>
-        <SettingItem title={getString('deep_glide_save_history_title')} description={getString('deep_glide_save_history_subtitle')} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_SAVE_HISTORY)}>
-          <ToggleSwitch checked={deepGlideSaveHistory} onChange={setDeepGlideSaveHistory} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_SAVE_HISTORY)} />
+        <SettingItem title={getString('deep_glide_save_history_title')} description={getString('deep_glide_save_history_subtitle')}>
+          <ToggleSwitch checked={deepGlideSaveHistory} onChange={setDeepGlideSaveHistory} />
         </SettingItem>
-        <SettingItem title={getString('deep_glide_show_on_search_title')} description={getString('deep_glide_show_on_search_subtitle')} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_SHOW_ON_SEARCH)}>
-          <ToggleSwitch checked={deepGlideShowOnSearch} onChange={setDeepGlideShowOnSearch} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_SHOW_ON_SEARCH)} />
+        <SettingItem title={getString('deep_glide_show_on_search_title')} description={getString('deep_glide_show_on_search_subtitle')}>
+          <ToggleSwitch checked={deepGlideShowOnSearch} onChange={setDeepGlideShowOnSearch} />
         </SettingItem>
-        <SettingItem title={getString('scrobbling_deep_glide')} description={getString('scrobbling_deep_glide_summary')} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_SCROBBLE)}>
-          <ToggleSwitch checked={deepGlideScrobble} onChange={setDeepGlideScrobble} disabled={isSettingDisabledUntilWired(SETTINGS.DEEP_GLIDE_SCROBBLE)} />
+        <SettingItem title={getString('scrobbling_deep_glide')} description={getString('scrobbling_deep_glide_summary')}>
+          <ToggleSwitch checked={deepGlideScrobble} onChange={setDeepGlideScrobble} />
         </SettingItem>
       </SettingsGroup>
     </div>

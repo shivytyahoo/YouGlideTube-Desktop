@@ -86,6 +86,8 @@ struct Feed {
     hides_seen: bool,
     /// Whether this feed was built keeping followed channels off Home.
     subscriptions_kept_off: bool,
+    /// Whether this feed was built signed in (server feed only) or as a guest (local lanes).
+    signed_in: bool,
     subs_backlog: Vec<Card>,
     memory_quota: usize,
     related_picks: HashSet<String>,
@@ -224,14 +226,34 @@ impl HomeFeedService {
                 && !unplayable.contains(card.id())
                 && !kept_off_home.contains(card.channel_id())
         };
+        let signed_in = app
+            .state::<crate::services::youtube_service::YoutubeService>()
+            .is_signed_in();
+        // A feed built for the other account state (guest lanes vs the
+        // signed-in server feed) is never shown again: sign-in, sign-out
+        // and account switches all rebuild Home from scratch.
+        let account_changed = {
+            let feed = self.inner.feed.lock().unwrap();
+            feed.signed_in != signed_in && (!feed.snapshot.cards.is_empty() || feed.loaded_at > 0)
+        };
         let choices_changed = {
             let feed = self.inner.feed.lock().unwrap();
             feed.max_video_age_ms != max_video_age_ms
                 || feed.hides_seen != hides_seen
                 || feed.subscriptions_kept_off != subscriptions_kept_off
         };
-        if choices_changed {
+        if choices_changed || account_changed {
             self.inner.chip_results.lock().unwrap().clear();
+        }
+        if account_changed {
+            self.inner.server_chips.lock().unwrap().clear();
+            *self.inner.server_continuation.lock().unwrap() = None;
+            self.inner.server_ids.lock().unwrap().clear();
+            let mut feed = self.inner.feed.lock().unwrap();
+            let generation = feed.snapshot.generation;
+            *feed = Feed::default();
+            feed.snapshot.generation = generation;
+            feed.signed_in = signed_in;
         }
         {
             let mut feed = self.inner.feed.lock().unwrap();
@@ -248,7 +270,10 @@ impl HomeFeedService {
                 return feed.snapshot.clone();
             }
         }
-        if !hides_seen && let Ok((mut cards, origins)) = cache::load_last_feed(&pool, now).await {
+        if !signed_in
+            && !hides_seen
+            && let Ok((mut cards, origins)) = cache::load_last_feed(&pool, now).await
+        {
             cards.retain(showable);
             let mut feed = self.inner.feed.lock().unwrap();
             if feed.snapshot.cards.is_empty() && !cards.is_empty() {
@@ -408,6 +433,12 @@ impl HomeFeedService {
         }
         self.inner.search_pages.reset();
         self.inner.related.clear();
+        {
+            let mut discovery = self.inner.discovery.lock().unwrap();
+            discovery.queries.clear();
+            discovery.next = 0;
+        }
+        self.inner.saved_cooldown.lock().unwrap().clear();
         self.inner.chip_results.lock().unwrap().clear();
         self.inner.server_chips.lock().unwrap().clear();
         *self.inner.server_continuation.lock().unwrap() = None;

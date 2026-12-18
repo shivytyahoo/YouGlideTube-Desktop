@@ -99,6 +99,51 @@ describe("importFile", () => {
     expect(importBackupCollections).toHaveBeenCalledWith({ subscription_channels: COLLECTIONS.subscription_channels });
   });
 
+  it("restores a BRAIN-only backup instead of calling it unrecognized", async () => {
+    const brains = {
+      flow_neuro_brain: [{ id: "brain" }],
+      music_brain: [{ id: "music" }],
+    };
+    readBackupFile.mockResolvedValue({ type: "backup", data: { schemaVersion: 2, settings: {}, collections: brains } });
+
+    const result = await importFile("brain.zip", IMPORT_EVERYTHING, () => {});
+
+    expect(importBackupCollections).toHaveBeenCalledWith(brains);
+    expect(result.type).toBe("done");
+  });
+
+  it("restores subscribed_channels under the subscriptions selection", async () => {
+    const collections = { subscribed_channels: [{ channelId: "UC1" }, { channelId: "UC2" }] };
+    readBackupFile.mockResolvedValue({ type: "backup", data: { schemaVersion: 2, settings: {}, collections } });
+
+    const result = await importFile("backup.zip", IMPORT_EVERYTHING, () => {});
+
+    expect(importBackupCollections).toHaveBeenCalledWith(collections);
+    expect(result.type === "done" && result.counts.subscriptions).toBe(2);
+  });
+
+  it("leaves the brains out when neither history nor settings is selected", async () => {
+    const collections = {
+      flow_neuro_brain: [{ id: "brain" }],
+      subscribed_channels: [{ channelId: "UC1" }],
+    };
+    readBackupFile.mockResolvedValue({ type: "backup", data: { schemaVersion: 2, settings: {}, collections } });
+    const onlySubscriptions = {
+      settings: false,
+      subscriptions: true,
+      playlists: false,
+      history: false,
+      likes: false,
+      notes: false,
+    };
+
+    await importFile("backup.zip", onlySubscriptions, () => {});
+
+    expect(importBackupCollections).toHaveBeenCalledWith({
+      subscribed_channels: collections.subscribed_channels,
+    });
+  });
+
   it("hands another app's export to that app's import", async () => {
     readBackupFile.mockResolvedValue({ type: "external", kind: "TAKEOUT" });
     runOtherAppImport.mockResolvedValue({

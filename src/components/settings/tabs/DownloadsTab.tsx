@@ -10,7 +10,6 @@ import { useBoolPref, usePreference, useNumberPref } from '../../../lib/usePrefe
 import { pickFolder } from '../../../lib/dialogs';
 import { getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { autoCodec } from '../../../lib/downloadOptions';
 import { useDownloadRecovery } from '../../../lib/useDownloadRecovery';
 import { useDownloadFolderMove } from '../../../lib/useDownloadFolderMove';
@@ -59,8 +58,6 @@ export function DownloadsTab() {
     void loadSubscriptions();
   }, [loadSubscriptions]);
 
-  const downloadLocationDisabled = isSettingDisabledUntilWired(SETTINGS.DOWNLOAD_LOCATION);
-  const musicDownloadLocationDisabled = isSettingDisabledUntilWired(SETTINGS.MUSIC_DOWNLOAD_LOCATION);
 
   const browseVideoFolder = async () => {
     const path = await pickFolder(getString('settings_video_download_folder'));
@@ -90,22 +87,22 @@ export function DownloadsTab() {
   return (
     <div className="space-y-6 pb-8">
       <SettingsGroup title={getString('settings_group_download_quality')}>
-        <SettingItem title={getString('settings_download_quality')} description={getString('settings_download_quality_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.DEFAULT_DOWNLOAD_QUALITY)}>
-          <Select value={downloadQuality} onChange={setDownloadQuality} disabled={isSettingDisabledUntilWired(SETTINGS.DEFAULT_DOWNLOAD_QUALITY)} options={[
+        <SettingItem title={getString('settings_download_quality')} description={getString('settings_download_quality_desc')}>
+          <Select value={downloadQuality} onChange={setDownloadQuality} options={[
             { value: 'Auto', label: getString('quality_auto') }, { value: '2160p', label: '2160p (4K)' },
             { value: '1440p', label: '1440p' }, { value: '1080p', label: '1080p' },
             { value: '720p', label: '720p' }, { value: '480p', label: '480p' }, { value: '360p', label: '360p' },
           ]} />
         </SettingItem>
-        <SettingItem title={getString('settings_quick_download_quality')} description={getString('settings_quick_download_quality_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.QUICK_DOWNLOAD_QUALITY)}>
-          <Select value={quickDownloadQuality} onChange={setQuickDownloadQuality} disabled={isSettingDisabledUntilWired(SETTINGS.QUICK_DOWNLOAD_QUALITY)} options={[
+        <SettingItem title={getString('settings_quick_download_quality')} description={getString('settings_quick_download_quality_desc')}>
+          <Select value={quickDownloadQuality} onChange={setQuickDownloadQuality} options={[
             { value: 'Auto', label: getString('quality_auto') }, { value: '2160p', label: '2160p (4K)' },
             { value: '1440p', label: '1440p' }, { value: '1080p', label: '1080p' },
             { value: '720p', label: '720p' }, { value: '480p', label: '480p' }, { value: '360p', label: '360p' },
           ]} />
         </SettingItem>
-        <SettingItem title={getString('settings_download_menu_style')} description={getString('settings_download_menu_style_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.DOWNLOAD_MENU_STYLE)}>
-          <Select value={downloadMenuStyle} onChange={setDownloadMenuStyle} disabled={isSettingDisabledUntilWired(SETTINGS.DOWNLOAD_MENU_STYLE)} options={[
+        <SettingItem title={getString('settings_download_menu_style')} description={getString('settings_download_menu_style_desc')}>
+          <Select value={downloadMenuStyle} onChange={setDownloadMenuStyle} options={[
             { value: 'classic', label: getString('settings_download_menu_classic') },
             { value: 'compact', label: getString('settings_download_menu_compact') },
           ]} />
@@ -131,11 +128,11 @@ export function DownloadsTab() {
         <SettingItem title={getString('settings_download_notifications')} description={getString('settings_download_notifications_desc')}>
           <ToggleSwitch checked={notifications} onChange={setNotifications} />
         </SettingItem>
-        <SettingItem title={getString('settings_parallel_fragments')} description={getString('settings_parallel_fragments_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.PARALLEL_DOWNLOAD_ENABLED)}>
-          <ToggleSwitch checked={parallelDownload} onChange={setParallelDownload} disabled={isSettingDisabledUntilWired(SETTINGS.PARALLEL_DOWNLOAD_ENABLED)} />
+        <SettingItem title={getString('settings_parallel_fragments')} description={getString('settings_parallel_fragments_desc')}>
+          <ToggleSwitch checked={parallelDownload} onChange={setParallelDownload} />
         </SettingItem>
-        <SettingItem title={getString('settings_concurrent_threads')} description={getString('settings_concurrent_threads_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.DOWNLOAD_THREADS)}>
-          <Select value={String(threads)} onChange={(v) => setThreads(Number(v))} disabled={isSettingDisabledUntilWired(SETTINGS.DOWNLOAD_THREADS)} options={[
+        <SettingItem title={getString('settings_concurrent_threads')} description={getString('settings_concurrent_threads_desc')}>
+          <Select value={String(threads)} onChange={(v) => setThreads(Number(v))} options={[
             { value: '1', label: '1' }, { value: '2', label: '2' }, { value: '3', label: '3' },
             { value: '4', label: '4' }, { value: '6', label: '6' }, { value: '8', label: '8' },
           ]} />
@@ -198,24 +195,24 @@ export function DownloadsTab() {
       <DownloadStorageGroup />
 
       <SettingsGroup title={getString('settings_group_storage_paths')}>
-        <SettingItem title={getString('settings_video_download_folder')} description={downloadPath || getString('settings_system_default_videos')} disabled={downloadLocationDisabled}>
+        <SettingItem title={getString('settings_video_download_folder')} description={downloadPath || getString('settings_system_default_videos')}>
           <div className="flex gap-2">
-            <Button type="button" variant="secondary" size="sm" onClick={browseVideoFolder} disabled={downloadLocationDisabled}>
+            <Button type="button" variant="secondary" size="sm" onClick={browseVideoFolder}>
               <FolderOpen size={14} />
               {getString('settings_browse')}
             </Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => void moveVideoFolder()} disabled={downloadLocationDisabled || folderMove.moving !== null}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void moveVideoFolder()} disabled={folderMove.moving !== null}>
               {getString(folderMove.moving === 'video' ? 'downloads_move_running' : 'settings_move_folder')}
             </Button>
           </div>
         </SettingItem>
-        <SettingItem title={getString('settings_music_download_folder')} description={musicPath || getString('settings_system_default_music')} disabled={musicDownloadLocationDisabled}>
+        <SettingItem title={getString('settings_music_download_folder')} description={musicPath || getString('settings_system_default_music')}>
           <div className="flex gap-2">
-            <Button type="button" variant="secondary" size="sm" onClick={browseMusicFolder} disabled={musicDownloadLocationDisabled}>
+            <Button type="button" variant="secondary" size="sm" onClick={browseMusicFolder}>
               <FolderOpen size={14} />
               {getString('settings_browse')}
             </Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => void moveMusicFolder()} disabled={musicDownloadLocationDisabled || folderMove.moving !== null}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void moveMusicFolder()} disabled={folderMove.moving !== null}>
               {getString(folderMove.moving === 'music' ? 'downloads_move_running' : 'settings_move_folder')}
             </Button>
           </div>

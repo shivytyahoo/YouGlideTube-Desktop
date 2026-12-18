@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::api::innertube::json::rich_text::rich_text_from_runs;
 use crate::api::innertube::json::text::text_of;
 use crate::api::innertube::json::thumbnail::largest_url;
 use crate::api::innertube::renderers::video::video_from_renderer;
@@ -34,6 +35,7 @@ pub(crate) fn post(renderer: &Value) -> Option<PostSummary> {
                 .map_or(url.clone(), |rest| format!("https://{rest}"))
         }),
         text_content: text_of(&renderer["contentText"]).filter(|text| !text.is_empty()),
+        text_rich: rich_text_from_runs(&renderer["contentText"]),
         attachment: attachment(&renderer["backstageAttachment"]),
         likes_count_text: text_of(&renderer["voteCount"]),
         comment_count_text: text_of(&reply["text"]).or_else(|| {
@@ -65,6 +67,22 @@ fn endpoint_json(value: &Value) -> Option<String> {
     value.as_object().map(|_| value.to_string())
 }
 
+/// A poll/quiz choice's vote endpoint, when it is a comment-action endpoint
+/// the vote call can post; anything else stays view-only in the UI.
+fn choice_vote_action(choice: &Value) -> Option<String> {
+    [
+        &choice["selectServiceEndpoint"],
+        &choice["serviceEndpoint"],
+        &choice["navigationEndpoint"],
+    ]
+    .into_iter()
+    .find_map(|endpoint| {
+        endpoint
+            .get("performCommentActionEndpoint")
+            .map(|_| endpoint.to_string())
+    })
+}
+
 fn image_url(renderer: &Value) -> Option<String> {
     largest_url(&renderer["image"]["thumbnails"])
         .or_else(|| largest_url(&renderer["image"]["sources"]))
@@ -93,6 +111,7 @@ fn attachment(node: &Value) -> Option<PostAttachment> {
             .filter_map(|choice| {
                 Some(PollChoice {
                     text: text_of(&choice["text"])?,
+                    vote_action: choice_vote_action(choice),
                     vote_ratio: choice["voteRatioIfSelected"].as_f64(),
                     vote_count_text: text_of(&choice["numVotes"])
                         .or_else(|| text_of(&choice["votePercentageIfSelected"])),
@@ -114,6 +133,7 @@ fn attachment(node: &Value) -> Option<PostAttachment> {
             .filter_map(|choice| {
                 Some(QuizChoice {
                     text: text_of(&choice["text"])?,
+                    vote_action: choice_vote_action(choice),
                     is_correct: choice["isCorrect"].as_bool().unwrap_or(false),
                     explanation: text_of(&choice["explanation"])
                         .map(|text| text.trim().to_string()),

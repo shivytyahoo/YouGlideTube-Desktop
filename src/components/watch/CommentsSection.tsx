@@ -169,6 +169,28 @@ export function CommentsSection({
       </div>
     ));
 
+  const sortRow = filtersShown ? (
+    <div className="flex flex-wrap gap-2">
+      {COMMENT_FILTERS.map((option) => (
+        <Chip key={option} active={filter === option} onClick={() => chooseFilter(option)}>
+          {getString(FILTER_LABELS[option])}
+        </Chip>
+      ))}
+    </div>
+  ) : thread.sortOptions.length > 1 ? (
+    <div className="flex flex-wrap gap-2">
+      {thread.sortOptions.map((option, index) => (
+        <Chip
+          key={option.token}
+          active={option.selected}
+          onClick={() => !option.selected && thread.selectSort(option.token)}
+        >
+          {sortLabel(option, index)}
+        </Chip>
+      ))}
+    </div>
+  ) : null;
+
   return (
     <div className={fill ? "flex h-full flex-col gap-4" : "space-y-6 pt-4"}>
       {!hideHeader && (
@@ -188,31 +210,11 @@ export function CommentsSection({
               <X size={18} />
             </button>
           )}
-          {filtersShown ? (
-            <div className="flex flex-wrap gap-2">
-              {COMMENT_FILTERS.map((option) => (
-                <Chip key={option} active={filter === option} onClick={() => chooseFilter(option)}>
-                  {getString(FILTER_LABELS[option])}
-                </Chip>
-              ))}
-            </div>
-          ) : (
-            thread.sortOptions.length > 1 && (
-              <div className="flex gap-2">
-                {thread.sortOptions.map((option, index) => (
-                  <Chip
-                    key={option.token}
-                    active={option.selected}
-                    onClick={() => !option.selected && thread.selectSort(option.token)}
-                  >
-                    {sortLabel(option, index)}
-                  </Chip>
-                ))}
-              </div>
-            )
-          )}
+          {sortRow}
         </div>
       )}
+
+      {hideHeader && sortRow ? <div className="pt-4">{sortRow}</div> : null}
 
       {isTimed && (
         <div className="flex items-center justify-between gap-3">

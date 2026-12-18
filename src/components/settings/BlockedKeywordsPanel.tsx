@@ -15,6 +15,8 @@ export function BlockedKeywordsPanel() {
   const hideRevealed = useBlockedRevealStore((s) => s.hideAll);
   const [draft, setDraft] = useState("");
   const [pinDraft, setPinDraft] = useState("");
+  const [currentPinDraft, setCurrentPinDraft] = useState("");
+  const [pinError, setPinError] = useState(false);
   const [pinSet, setPinSet] = useState(hasRevealPin);
 
   useEffect(() => {
@@ -29,16 +31,21 @@ export function BlockedKeywordsPanel() {
   };
 
   const applyPin = async (pin: string) => {
-    await setRevealPin(pin);
+    if (!(await setRevealPin(pin, currentPinDraft))) {
+      setPinError(true);
+      return;
+    }
+    setPinError(false);
     setPinSet(hasRevealPin());
     setPinDraft("");
+    setCurrentPinDraft("");
     hideRevealed();
   };
 
   return (
     <div className="flex flex-col gap-4 px-5 py-4">
       <div>
-        <div className="text-sm font-medium text-chrome-neutral-200">
+        <div data-setting-title={getString("settings_blocked_keywords")} className="text-sm font-medium text-chrome-neutral-200">
           {getString("settings_blocked_keywords")}
         </div>
         <div className="mt-0.5 text-xs text-chrome-neutral-400">
@@ -83,12 +90,29 @@ export function BlockedKeywordsPanel() {
       )}
 
       <div className="border-t border-chrome-neutral-800/50 pt-4">
-        <div className="text-sm font-medium text-chrome-neutral-200">
+        <div data-setting-title={getString("settings_blocked_pin")} className="text-sm font-medium text-chrome-neutral-200">
           {getString("settings_blocked_pin")}
         </div>
         <div className="mt-0.5 text-xs text-chrome-neutral-400">
           {getString("settings_blocked_pin_desc")}
         </div>
+        {pinSet && (
+          <div className="mt-3">
+            <TextInput
+              type="password"
+              value={currentPinDraft}
+              onChange={(value) => { setCurrentPinDraft(value); setPinError(false); }}
+              placeholder={getString("settings_blocked_pin_current_placeholder")}
+              aria-label={getString("settings_blocked_pin_current")}
+              className="w-full"
+            />
+            {pinError && (
+              <div role="alert" className="mt-1.5 text-xs text-chrome-red-400">
+                {getString("blocked_pin_wrong")}
+              </div>
+            )}
+          </div>
+        )}
         <div className="mt-3 flex gap-2">
           <TextInput
             type="password"

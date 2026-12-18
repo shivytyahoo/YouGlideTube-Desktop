@@ -11,6 +11,7 @@ import {
   removeVideoFromServerPlaylist,
   removeVideosFromServerPlaylist,
   renameServerPlaylist,
+  setServerPlaylistDescription,
 } from "../lib/api/account";
 import {
   GOOGLE_ACCOUNT_SWITCHED_EVENT,
@@ -51,6 +52,7 @@ interface ServerPlaylistsState {
   deletePlaylist: (playlistId: string) => Promise<void>;
   /** Renames a playlist on the account. */
   rename: (playlistId: string, name: string) => Promise<void>;
+  setDescription: (playlistId: string, description: string) => Promise<void>;
   addVideo: (playlistId: string, videoId: string) => Promise<void>;
   removeVideo: (playlistId: string, videoId: string) => Promise<void>;
   addVideos: (playlistId: string, videoIds: string[]) => Promise<string[]>;
@@ -205,6 +207,10 @@ export const useServerPlaylistsStore = create<ServerPlaylistsState>((set, get) =
       ),
     });
     void get().refresh().catch(() => undefined);
+  },
+
+  setDescription: async (playlistId, description) => {
+    await setServerPlaylistDescription(playlistId, description);
   },
 
   addVideo: async (playlistId, videoId) => {

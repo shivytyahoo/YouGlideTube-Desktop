@@ -45,15 +45,20 @@ export type ChipFeedState =
   | { status: "failed" };
 
 /** The order chips appear in, which never changes. Chips with nothing to show stay out, unless chosen. */
-export function visibleChipKeys(chips: HomeChips, selected: string): string[] {
+export function visibleChipKeys(chips: HomeChips, selected: string, signedIn = false): string[] {
   const empty = new Set(chips.empty);
   const offered = (key: string, available = true) => key === selected || (available && !empty.has(key));
+  const server = chips.serverChips
+    .filter((chip) => chip.label.trim().toLowerCase() !== "all")
+    .map((chip) => serverChipKey(chip.label))
+    .filter((key) => offered(key));
+  // Signed in, Home is the server feed only: All and the server's topic
+  // chips. The locally built chips are guest-only, even if one was chosen
+  // before signing in.
+  if (signedIn) return [ALL_CHIP, ...server.filter((key) => key !== selected || server.includes(key))];
   return [
     ALL_CHIP,
-    ...chips.serverChips
-      .filter((chip) => chip.label.trim().toLowerCase() !== "all")
-      .map((chip) => serverChipKey(chip.label))
-      .filter((key) => offered(key)),
+    ...server,
     ...[NEW_TO_YOU_CHIP, RECENT_CHIP].filter((key) => offered(key)),
     ...(offered(MIXES_CHIP, chips.hasMixes) ? [MIXES_CHIP] : []),
     ...(offered(LIVE_CHIP) ? [LIVE_CHIP] : []),
@@ -62,8 +67,8 @@ export function visibleChipKeys(chips: HomeChips, selected: string): string[] {
 }
 
 /** The chip to show again: the one chosen before, unless it has left the chips. */
-export function chipToRestore(remembered: string, chips: HomeChips): string {
-  return visibleChipKeys(chips, ALL_CHIP).includes(remembered) ? remembered : ALL_CHIP;
+export function chipToRestore(remembered: string, chips: HomeChips, signedIn = false): string {
+  return visibleChipKeys(chips, ALL_CHIP, signedIn).includes(remembered) ? remembered : ALL_CHIP;
 }
 
 // The chosen chip outlives the page, as Home itself does, so coming back finds it still chosen.
@@ -76,11 +81,15 @@ let rememberedChip = ALL_CHIP;
 let lastRefreshNonceSeen = 0;
 
 /** Home's chips: the chosen one and its videos. */
-export function useHomeChips(enabled: boolean) {
+export function useHomeChips(enabled: boolean, signedIn: boolean | null = null) {
   const [chips, setChips] = useState<HomeChips>(NO_HOME_CHIPS);
   const [selected, setSelected] = useState(rememberedChip);
   const [feed, setFeed] = useState<ChipFeedState | null>(null);
+  // Bumps when a refresh of a shown chip list fails and the old list stays.
+  const [refreshFailedAt, setRefreshFailedAt] = useState(0);
   const requestRef = useRef(0);
+  const signedInRef = useRef(signedIn);
+  signedInRef.current = signedIn;
 
   const load = useCallback(async (key: string, refresh: boolean) => {
     const request = ++requestRef.current;
@@ -88,14 +97,25 @@ export function useHomeChips(enabled: boolean) {
       setFeed(null);
       return;
     }
-    setFeed((current) => (refresh && current?.status === "ready" ? current : { status: "loading" }));
+    let hadReady = false;
+    setFeed((current) => {
+      hadReady = refresh && current?.status === "ready";
+      return hadReady ? current : { status: "loading" };
+    });
     try {
       const result = await getHomeChipFeed(key, refresh);
       if (request !== requestRef.current) return;
+      if (result.failed && hadReady) {
+        // A failed refresh keeps the list on screen; the page toasts.
+        setRefreshFailedAt(Date.now());
+        return;
+      }
       setFeed(result.failed ? { status: "failed" } : { status: "ready", cards: result.cards, mixes: result.mixes });
     } catch (error) {
       console.error("Home chip failed to load", error);
-      if (request === requestRef.current) setFeed({ status: "failed" });
+      if (request !== requestRef.current) return;
+      if (hadReady) setRefreshFailedAt(Date.now());
+      else setFeed({ status: "failed" });
     }
   }, []);
 
@@ -113,7 +133,7 @@ export function useHomeChips(enabled: boolean) {
         if (disposed) return;
         // A settled feed may already have brought newer server chips; keep those.
         setChips((current) => (current.serverChips.length > 0 ? { ...next, serverChips: current.serverChips } : next));
-        const key = chipToRestore(rememberedChip, next);
+        const key = chipToRestore(rememberedChip, next, signedInRef.current === true);
         rememberedChip = key;
         setSelected(key);
         void load(key, isRefreshRemount);
@@ -137,7 +157,7 @@ export function useHomeChips(enabled: boolean) {
         .then((next) => {
           if (disposed) return;
           setChips(next);
-          const key = chipToRestore(rememberedChip, next);
+          const key = chipToRestore(rememberedChip, next, signedInRef.current === true);
           if (key === rememberedChip) return;
           rememberedChip = key;
           setSelected(key);
@@ -154,6 +174,32 @@ export function useHomeChips(enabled: boolean) {
     };
   }, [enabled, load]);
 
+  // Sign-in, sign-out and account switches change which chips exist:
+  // refetch the row and fall back to All when the chosen chip is gone
+  // (a guest chip chosen before signing in, above all).
+  const prevSignedInRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!enabled || signedIn === null) return;
+    if (prevSignedInRef.current === signedIn) return;
+    const first = prevSignedInRef.current === null;
+    prevSignedInRef.current = signedIn;
+    if (first && signedIn === false) return;
+    let disposed = false;
+    void getHomeChips()
+      .then((next) => {
+        if (disposed) return;
+        setChips(next);
+        const key = chipToRestore(rememberedChip, next, signedIn);
+        rememberedChip = key;
+        setSelected(key);
+        void load(key, true);
+      })
+      .catch((error) => console.error("Home chips failed to load", error));
+    return () => {
+      disposed = true;
+    };
+  }, [enabled, signedIn, load]);
+
   const select = useCallback(
     (key: string) => {
       rememberedChip = key;
@@ -167,5 +213,5 @@ export function useHomeChips(enabled: boolean) {
     void load(rememberedChip, true);
   }, [load]);
 
-  return { chips, selected, feed, select, reload };
+  return { chips, selected, feed, select, reload, refreshFailedAt };
 }

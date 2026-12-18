@@ -33,7 +33,13 @@ export function hasRevealPin(): boolean {
   return getSettingValue(SETTINGS.BLOCKED_REVEAL_PIN).length > 0;
 }
 
-export async function setRevealPin(pin: string): Promise<boolean> {
+/**
+ * Sets or clears the reveal PIN. When one is already set, `currentPin` must
+ * match it first — otherwise anyone at the keyboard could clear the lock
+ * without knowing it. Returns false when the current PIN is wrong.
+ */
+export async function setRevealPin(pin: string, currentPin = ""): Promise<boolean> {
+  if (hasRevealPin() && !(await verifyRevealPin(currentPin))) return false;
   const trimmed = pin.trim();
   return setSettingValue(SETTINGS.BLOCKED_REVEAL_PIN, trimmed ? await hashPin(trimmed) : "");
 }

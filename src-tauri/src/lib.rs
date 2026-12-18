@@ -46,9 +46,9 @@ use api::innertube::InnertubeClient;
 use commands::account::{
     add_video_to_server_playlist, add_videos_to_server_playlist, clear_server_history,
     create_server_playlist, delete_server_playlist, get_guide_subscriptions, get_liked_videos,
-    get_server_history, get_server_home_feed, get_server_playlists, get_server_subscriptions,
-    get_watch_later, merge_watch_history, remove_video_from_server_playlist,
-    remove_videos_from_server_playlist, rename_server_playlist, set_channel_subscribed,
+    get_server_history, get_server_playlists, get_server_subscriptions, get_watch_later,
+    merge_watch_history, remove_video_from_server_playlist, remove_videos_from_server_playlist,
+    rename_server_playlist, set_channel_subscribed, set_server_playlist_description,
     set_video_disliked, set_video_liked, set_video_watch_later,
 };
 use commands::app_window::{AppWindowSession, AppWindowState, app_window_session, open_app_window};
@@ -112,7 +112,8 @@ use commands::notes::{
 use commands::notifications::{
     cancel_upcoming_reminder, check_comment_interactions_now, check_subscriptions_now,
     clear_notifications, delete_notification, get_notifications, get_unread_notification_count,
-    get_upcoming_reminders, mark_notification_read, restore_notification, set_upcoming_reminder,
+    get_upcoming_reminders, mark_all_notifications_read, mark_notification_read, restore_notification,
+    set_upcoming_reminder,
 };
 #[cfg(not(target_os = "macos"))]
 use commands::pip::PIP_WINDOW_LABEL;
@@ -664,7 +665,6 @@ pub fn run() {
             get_account_info,
             get_server_subscriptions,
             get_guide_subscriptions,
-            get_server_home_feed,
             set_channel_subscribed,
             set_video_liked,
             set_video_disliked,
@@ -677,6 +677,7 @@ pub fn run() {
             create_server_playlist,
             delete_server_playlist,
             rename_server_playlist,
+            set_server_playlist_description,
             add_video_to_server_playlist,
             remove_video_from_server_playlist,
             add_videos_to_server_playlist,
@@ -876,6 +877,7 @@ pub fn run() {
             get_notifications,
             get_unread_notification_count,
             mark_notification_read,
+            mark_all_notifications_read,
             delete_notification,
             restore_notification,
             clear_notifications,

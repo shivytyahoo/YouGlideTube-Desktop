@@ -7,6 +7,7 @@ import {
   deleteNotification,
   getNotifications,
   getUnreadNotificationCount,
+  markAllNotificationsRead,
   markNotificationRead,
   restoreNotification,
   type NotificationRecord,
@@ -57,6 +58,7 @@ interface NotificationState {
   /** Undoes a removal, in its old place. */
   restoreRemoved: (notification: NotificationRecord) => Promise<void>;
   clearAll: () => Promise<void>;
+  markAllRead: () => Promise<void>;
   /** Runs a subscription check now and reloads the inbox; false when it could not run. */
   checkNow: () => Promise<boolean>;
   /** A check on open, at most once per `AUTO_REFRESH_MIN_MS`. */
@@ -199,6 +201,21 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     }
   },
 
+  markAllRead: async () => {
+    const previous = get().notifications;
+    const previousUnread = get().unreadCount;
+    set({
+      notifications: previous.map((item) => (item.isRead ? item : { ...item, isRead: true })),
+      unreadCount: 0,
+    });
+    try {
+      await markAllNotificationsRead();
+    } catch (error) {
+      console.error("Failed to mark all notifications read", error);
+      set({ notifications: previous, unreadCount: previousUnread });
+    }
+  },
+
   clearAll: async () => {
     const previous = get().notifications;
     set({ notifications: [], unreadCount: 0 });
@@ -227,8 +244,12 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   },
 
   setChannelNotification: async (channelId, enabled) => {
+    // Writing before the saved prefs load would persist a map missing every
+    // other channel's choice.
+    if (!get().channelPrefsLoaded) await get().loadChannelPreferences();
+    const previous = get().channelNotifications;
     const cleanId = cleanChannelId(channelId);
-    const next = { ...get().channelNotifications };
+    const next = { ...previous };
     if (enabled) {
       delete next[cleanId];
     } else {
@@ -239,6 +260,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       await persistChannelPreferences(next);
     } catch (error) {
       console.error("Failed to persist channel notification preference", error);
+      set({ channelNotifications: previous });
     }
   },
 }));

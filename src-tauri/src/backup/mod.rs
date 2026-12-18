@@ -20,10 +20,15 @@ pub mod exports;
 pub mod import;
 pub mod reader;
 
-/// Settings the schema marks `private`. They never enter a backup file, even if a caller asks for
-/// them; `src/lib/settings/backupPrivacy.test.ts` keeps this list equal to the schema.
-pub const NEVER_BACKED_UP: [&str; 4] = [
+/// Settings the schema marks `private`, plus the folder paths that only mean
+/// something on this computer. They never enter a backup file, even if a caller
+/// asks for them; `src/lib/settings/backupPrivacy.test.ts` keeps this list in
+/// step with the schema.
+pub const NEVER_BACKED_UP: [&str; 7] = [
+    "auto_backup_folder",
     "blocked_reveal_pin",
+    "download_location",
+    "music_download_location",
     "proxy_username",
     "proxy_password",
     "sponsorblock_user_id",

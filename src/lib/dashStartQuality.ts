@@ -128,3 +128,22 @@ export function recordVideoSegmentSpeed(event: unknown): void {
     // Without storage the next video just starts as if nothing had been measured.
   }
 }
+
+/**
+ * Auto may only climb to a rung the measured connection carries with this
+ * much headroom: a rung at the measured speed itself rebuffers on the first
+ * dip, so sustained evidence means the rung bitrate stays well under the
+ * smoothed segment throughput. Mirrors the mobile/TV climb gate.
+ */
+export const AUTO_CLIMB_HEADROOM = 1.5;
+
+/**
+ * The Auto-only maxBitrate ceiling (kbps, dash.js units) for a measured
+ * throughput. No measurement yet means no ceiling (-1): dash.js's own ABR
+ * and the portal-size limit govern until segment evidence arrives, and the
+ * ceiling is refreshed as each segment lands. Manual picks never see it.
+ */
+export function autoMaxBitrateKbps(measuredKbps: number | null | undefined): number {
+  if (!measuredKbps || !Number.isFinite(measuredKbps) || measuredKbps <= 0) return -1;
+  return Math.max(1, Math.floor(measuredKbps / AUTO_CLIMB_HEADROOM));
+}

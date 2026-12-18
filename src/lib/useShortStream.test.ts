@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  pickAdaptiveVideoUrl,
-  pickAudioUrl,
+  pickAdaptiveVideoVariant,
   pickDirectUrl,
   selectShortPlaybackSource,
   shortAudioChoices,
@@ -63,24 +62,24 @@ afterEach(() => {
 });
 
 describe("codecRank", () => {
-  it("prefers H.264, then VP9, then AV1, then unknown", () => {
-    expect(codecRank('video/mp4; codecs="avc1.4d401f"')).toBe(0);
+  it("prefers the lightest codec: AV1, then VP9, then H.264, then unknown", () => {
+    expect(codecRank('video/mp4; codecs="avc1.4d401f"')).toBe(2);
     expect(codecRank('video/webm; codecs="vp09.00.10.08"')).toBe(1);
-    expect(codecRank('video/mp4; codecs="av01.0.05M.08"')).toBe(2);
+    expect(codecRank('video/mp4; codecs="av01.0.05M.08"')).toBe(0);
     expect(codecRank("video/quicktime")).toBe(3);
     expect(codecRank(null)).toBe(3);
   });
 });
 
-describe("pickAdaptiveVideoUrl", () => {
-  it("prefers H.264 over VP9 at similar resolution", () => {
+describe("pickAdaptiveVideoVariant", () => {
+  it("prefers the lighter VP9 over H.264 at similar resolution", () => {
     const info = makeInfo({
       variants: [
         makeVariant({ localUrl: "url-vp9", mimeType: 'video/webm; codecs="vp09"', height: 1280 }),
         makeVariant({ localUrl: "url-h264", mimeType: 'video/mp4; codecs="avc1"', height: 1280 }),
       ],
     });
-    expect(pickAdaptiveVideoUrl(info)).toBe("url-h264");
+    expect(pickAdaptiveVideoVariant(info)?.localUrl).toBe("url-vp9");
   });
 
   it("drops variants the player cannot decode", () => {
@@ -93,14 +92,14 @@ describe("pickAdaptiveVideoUrl", () => {
         makeVariant({ localUrl: "url-h264", mimeType: 'video/mp4; codecs="avc1"', height: 720 }),
       ],
     });
-    expect(pickAdaptiveVideoUrl(info)).toBe("url-h264");
+    expect(pickAdaptiveVideoVariant(info)?.localUrl).toBe("url-h264");
   });
 
   it("ignores muxed and audio-bearing variants", () => {
     const info = makeInfo({
       variants: [makeVariant({ isVideoOnly: false, hasAudio: true, localUrl: "muxed" })],
     });
-    expect(pickAdaptiveVideoUrl(info)).toBeNull();
+    expect(pickAdaptiveVideoVariant(info)).toBeNull();
   });
 });
 
@@ -116,20 +115,21 @@ describe("pickDirectUrl", () => {
   });
 });
 
-describe("pickAudioUrl", () => {
+describe("audio track selection", () => {
   it("prefers the default available track", () => {
     const info = makeInfo({
+      variants: [makeVariant({ id: "136", localUrl: "video-only", isVideoOnly: true })],
       audioTracks: [
         makeAudio({ localUrl: "audio-alt", isDefault: false }),
         makeAudio({ localUrl: "audio-main", isDefault: true }),
       ],
     });
-    expect(pickAudioUrl(info)).toBe("audio-main");
+    expect(selectShortPlaybackSource(info, "720p", null, true).audioUrl).toBe("audio-main");
   });
 
   it("skips unavailable tracks", () => {
     const info = makeInfo({ audioTracks: [makeAudio({ available: false, localUrl: "nope" })] });
-    expect(pickAudioUrl(info)).toBeNull();
+    expect(selectShortPlaybackSource(info, "720p", null, true).audioUrl).toBeNull();
   });
 });
 
@@ -188,7 +188,23 @@ describe("Short audio tracks", () => {
     streamId: "s",
     localUrl: "",
     expiresAt: "",
-    variants: [],
+    variants: [
+      {
+        id: "136",
+        localUrl: "video-only",
+        qualityLabel: "720p",
+        mimeType: 'video/mp4; codecs="avc1.4d401f"',
+        width: 720,
+        height: 1280,
+        fps: 30,
+        bitrate: 1_000_000,
+        isDefault: false,
+        isPlayable: true,
+        hasAudio: false,
+        isVideoOnly: true,
+        deliveryMethod: "progressive",
+      },
+    ],
     captions: [],
     audioTracks: [track("en-lo", "English", 1, true), track("en-hi", "English", 9, true), track("es", "Spanish", 5)],
   } as never;
@@ -198,8 +214,8 @@ describe("Short audio tracks", () => {
   });
 
   it("plays the chosen track and falls back to the default", () => {
-    expect(pickAudioUrl(info, "es")).toBe("u-es");
-    expect(pickAudioUrl(info)).toBe("u-en-hi");
-    expect(pickAudioUrl(info, "gone")).toBe("u-en-hi");
+    expect(selectShortPlaybackSource(info, "720p", "es", true).audioUrl).toBe("u-es");
+    expect(selectShortPlaybackSource(info, "720p", null, true).audioUrl).toBe("u-en-hi");
+    expect(selectShortPlaybackSource(info, "720p", "gone", true).audioUrl).toBe("u-en-hi");
   });
 });

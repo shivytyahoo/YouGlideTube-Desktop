@@ -7,6 +7,7 @@ import {
 import type { UnsubscribedChannel } from "../store/useSubscriptionStore";
 
 const getAccountSignedIn = vi.fn();
+const getGuideSubscriptions = vi.fn(async (..._args: unknown[]) => [] as { channelId: string }[]);
 const setChannelSubscribed = vi.fn();
 const confirmAction = vi.fn();
 const listen = vi.fn();
@@ -16,6 +17,7 @@ const openSignInDialog = vi.fn();
 
 vi.mock("./api/account", () => ({
   getAccountSignedIn: (...args: unknown[]) => getAccountSignedIn(...args),
+  getGuideSubscriptions: (...args: unknown[]) => getGuideSubscriptions(...args),
   setChannelSubscribed: (...args: unknown[]) => setChannelSubscribed(...args),
 }));
 vi.mock("./dialogs", () => ({
@@ -62,9 +64,7 @@ describe("accountSubscribe", () => {
     const changed = await toggleSubscription("ch-1", "Channel One");
 
     expect(changed).toBe(true);
-    expect(storeState.subscribe).toHaveBeenCalledWith("ch-1", "Channel One", undefined, {
-      learn: true,
-    });
+    expect(storeState.subscribe).toHaveBeenCalledWith("ch-1", "Channel One", undefined);
     expect(setChannelSubscribed).toHaveBeenCalledWith("ch-1", true);
     expect(showToast).not.toHaveBeenCalled();
   });
@@ -75,7 +75,7 @@ describe("accountSubscribe", () => {
     const changed = await toggleSubscription("ch-1", "Channel One");
 
     expect(changed).toBe(false);
-    expect(storeState.unsubscribe).toHaveBeenCalledWith("ch-1", { learn: true });
+    expect(storeState.unsubscribe).toHaveBeenCalledWith("ch-1");
     expect(subscribedIds.has("ch-1")).toBe(false);
     expect(showToast).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "error" }),

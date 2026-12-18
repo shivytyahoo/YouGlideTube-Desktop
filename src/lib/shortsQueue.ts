@@ -16,6 +16,7 @@ export function shortSummaryToItem(short: ShortVideoSummary): ShortItem {
     sequenceParams: null,
     soundTitle: null,
     soundThumbnailUrl: null,
+    isAiDisclosed: short.isAiDisclosed,
   };
 }
 
@@ -30,6 +31,7 @@ export function shortItemToSummary(short: ShortItem): ShortVideoSummary {
     channelAvatarUrl: short.channelAvatarUrl,
     viewCountText: short.viewCountText,
     publishedText: short.publishedText,
+    isAiDisclosed: short.isAiDisclosed,
   };
 }
 

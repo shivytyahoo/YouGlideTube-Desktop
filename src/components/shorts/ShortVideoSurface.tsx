@@ -654,6 +654,46 @@ export function ShortVideoSurface({
     onRequestAdvance?.();
   }, [active, autoScrollSeconds, duration, onRequestAdvance, playbackMode, progress]);
 
+  // Stall recovery: a Short that stops advancing while it should be playing
+  // first gets a plain re-play, then the DASH-to-direct fallback, then is
+  // skipped as unavailable. Bounded per settle (video + source), so a dead
+  // source cannot loop here forever.
+  const stallStageRef = useRef(0);
+  useEffect(() => {
+    stallStageRef.current = 0;
+  }, [videoId, dashUrl, videoUrl]);
+  useEffect(() => {
+    if (!active) return;
+    let lastTime = -1;
+    let lastProgressAt = Date.now();
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || userPausedRef.current || video.ended) {
+        lastProgressAt = Date.now();
+        lastTime = video?.currentTime ?? -1;
+        return;
+      }
+      if (Math.abs(video.currentTime - lastTime) > 0.05) {
+        lastTime = video.currentTime;
+        lastProgressAt = Date.now();
+        return;
+      }
+      if (Date.now() - lastProgressAt < 6000) return;
+      lastProgressAt = Date.now();
+      stallStageRef.current += 1;
+      if (stallStageRef.current === 1) {
+        void video.play().catch(() => {});
+        const audio = audioRef.current;
+        if (audio && hasSeparateAudio) void audio.play().catch(() => {});
+      } else if (stallStageRef.current === 2 && dashUrl && !videoUrl) {
+        if (!onDashError?.()) onError?.();
+      } else {
+        onError?.();
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [active, dashUrl, hasSeparateAudio, onDashError, onError, videoUrl]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -1027,7 +1067,7 @@ export function ShortVideoSurface({
                 value={selectedCaption ? selectedCaption.label : "Off"}
                 onClick={() => setSettingsPane("captions")}
               />
-              {audioTracks.length > 1 && hasSeparateAudio && (
+              {audioTracks.length > 1 && (hasSeparateAudio || !!dashUrl) && (
                 <SettingsRow
                   icon={<AudioLines size={18} />}
                   label={getString("player_menu_audio")}

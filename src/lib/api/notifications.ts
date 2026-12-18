@@ -62,6 +62,11 @@ export async function markNotificationRead(id: number): Promise<void> {
   return invokeBackend<void>("mark_notification_read", { id });
 }
 
+export async function markAllNotificationsRead(): Promise<void> {
+  if (!(await isTauriEnv())) return;
+  return invokeBackend<void>("mark_all_notifications_read");
+}
+
 export async function deleteNotification(id: number): Promise<void> {
   if (!(await isTauriEnv())) return;
   return invokeBackend<void>("delete_notification", { id });

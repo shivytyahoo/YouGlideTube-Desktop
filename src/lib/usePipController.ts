@@ -7,8 +7,8 @@ import { useAppSettingsStore } from "../store/useAppSettingsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { SETTINGS } from "./settings/schema";
 import { HANDOFF_STREAM_MAX_AGE_MS, primeStreamInfo } from "./streamResolution";
-import { PLAYER_VIDEO } from "./playerSeek";
-import { bufferedAheadSeconds, bufferedRangesFromMedia } from "./pipTakeover";
+import { PLAYER_AUDIO, PLAYER_VIDEO } from "./playerSeek";
+import { bufferedAheadSeconds, bufferedRangesFromMedia, handbackCorrectionTarget } from "./pipTakeover";
 import {
   PIP_EVENTS,
   prewarmPipWindow,
@@ -192,27 +192,30 @@ export function usePipController() {
           ) {
             return;
           }
-          const audio = document.querySelector<HTMLAudioElement>("audio");
+          const audio = document.querySelector<HTMLAudioElement>(PLAYER_AUDIO);
           if (audio && (audio.paused || audio.seeking || audio.readyState < 3)) return;
           // The pop-out kept playing while this window buffered, so it is
-          // ahead of the position playback restarted from. One silent seek
-          // to its live position — only into already-buffered media — stops
-          // the return replaying those seconds.
+          // ahead of the position playback restarted from (or behind it, if
+          // it stalled). One silent correction seek to its live position —
+          // the pop-out covers any rebuffer it causes — stops the return
+          // replaying or skipping those seconds.
           const live = latestProgressRef.current;
           if (!correctionSeekDone && live?.videoId === video.id && live.playing) {
             const rate = usePlayerStore.getState().playbackRate || 1;
             const livePosition =
               live.positionSeconds + ((Date.now() - live.sampledAtMs) / 1000) * rate;
-            const drift = livePosition - element.currentTime;
-            if (drift > 0.75) {
+            const target = handbackCorrectionTarget({
+              livePositionSeconds: livePosition,
+              currentTimeSeconds: element.currentTime,
+              durationSeconds: element.duration,
+            });
+            if (target !== null) {
               correctionSeekDone = true;
-              if (bufferedAheadSeconds(bufferedRangesFromMedia(element), livePosition) >= 1) {
-                element.currentTime = livePosition;
-                if (audio && Math.abs(audio.currentTime - livePosition) > 0.35) {
-                  audio.currentTime = livePosition;
-                }
-                return;
+              element.currentTime = target;
+              if (audio && Math.abs(audio.currentTime - target) > 0.35) {
+                audio.currentTime = target;
               }
+              return;
             }
           }
           settle();

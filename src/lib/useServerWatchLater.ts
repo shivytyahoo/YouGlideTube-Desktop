@@ -178,8 +178,17 @@ export function useServerWatchLater(enabled: boolean) {
       })
       .catch(() => undefined);
     // The active account changed: Watch Later belongs to the new account now.
-    listen(GOOGLE_ACCOUNT_SWITCHED_EVENT, () => {
+    listen<unknown>(GOOGLE_ACCOUNT_SWITCHED_EVENT, (event) => {
       if (!active) return;
+      if (!event.payload) {
+        setStatus("signed-out");
+        applyItems([]);
+        continuationRef.current = null;
+        setContinuation(null);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       setStatus("signed-in");
       void loadPage(null, false);
     })
@@ -194,7 +203,7 @@ export function useServerWatchLater(enabled: boolean) {
       // The entry ids belong to this visit; a later visit reads them fresh.
       useWatchLaterStore.getState().setServerSetVideoIds({});
     };
-  }, [enabled, loadPage]);
+  }, [applyItems, enabled, loadPage]);
 
   // A card menu somewhere removed through the store; the list reloads.
   // The initial load is the mount effect's job, so this one only answers

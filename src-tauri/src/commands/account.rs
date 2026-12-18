@@ -60,21 +60,6 @@ pub async fn get_server_subscriptions(
         .map_err(ErrorResponse::from)
 }
 
-/// One page of the Home feed (`FEwhat_to_watch`): the signed-in
-/// account's personal feed when signed in, YouTube's generic feed when
-/// signed out. `params` selects a server chip; `continuation` pages it.
-#[tauri::command]
-pub async fn get_server_home_feed(
-    extractor: State<'_, Arc<InnertubeClient>>,
-    continuation: Option<String>,
-    params: Option<String>,
-) -> Result<ServerFeedPage, ErrorResponse> {
-    extractor
-        .browse_home_feed(continuation.as_deref(), params.as_deref())
-        .await
-        .map_err(ErrorResponse::from)
-}
-
 /// Likes or unlikes a video on the account, on the server. `params` is
 /// the button-issued token from the watch answer, when the video's details
 /// carried one — it is only sent for the like; the unlike carries no
@@ -345,8 +330,7 @@ pub async fn delete_server_playlist(
     Ok(true)
 }
 
-/// Renames a playlist on the account. The account API renames only; the
-/// description stays as the account has it, as Android does.
+/// Renames a playlist on the account.
 #[tauri::command]
 pub async fn rename_server_playlist(
     extractor: State<'_, Arc<InnertubeClient>>,
@@ -355,6 +339,20 @@ pub async fn rename_server_playlist(
 ) -> Result<bool, ErrorResponse> {
     extractor
         .rename_playlist(&playlist_id, &name)
+        .await
+        .map_err(ErrorResponse::from)?;
+    Ok(true)
+}
+
+/// Sets a playlist's description on the account.
+#[tauri::command]
+pub async fn set_server_playlist_description(
+    extractor: State<'_, Arc<InnertubeClient>>,
+    playlist_id: String,
+    description: String,
+) -> Result<bool, ErrorResponse> {
+    extractor
+        .set_playlist_description(&playlist_id, &description)
         .await
         .map_err(ErrorResponse::from)?;
     Ok(true)

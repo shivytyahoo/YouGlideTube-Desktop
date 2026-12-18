@@ -83,7 +83,10 @@ export function TopbarSearch() {
   const currentValue = isSettingsPage ? settingsQuery : text;
 
   // The box shows the search on screen, including one run from elsewhere or reached with Back.
-  const shownQuery = location.pathname === '/search' ? new URLSearchParams(location.search).get('q') ?? '' : null;
+  const shownQuery =
+    location.pathname === '/search' || location.pathname === '/music/search'
+      ? new URLSearchParams(location.search).get('q') ?? ''
+      : null;
   useEffect(() => {
     if (shownQuery !== null) setText(shownQuery);
   }, [shownQuery]);

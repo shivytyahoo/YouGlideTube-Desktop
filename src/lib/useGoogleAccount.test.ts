@@ -23,6 +23,7 @@ const unlisten = vi.fn();
 const listAccounts = vi.fn();
 const addAccount = vi.fn();
 const refreshHomeFeed = vi.fn();
+const clearHomeFeed = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: (...args: unknown[]) => listen(...args) }));
@@ -35,6 +36,7 @@ vi.mock("./api/account", async (importOriginal) => ({
 }));
 vi.mock("./api/homeFeed", () => ({
   refreshHomeFeed: (...args: unknown[]) => refreshHomeFeed(...args),
+  clearHomeFeed: (...args: unknown[]) => clearHomeFeed(...args),
 }));
 
 describe("useGoogleAccount", () => {
@@ -183,6 +185,7 @@ describe("useGoogleAccount sign-in lifecycle", () => {
     listAccounts.mockResolvedValue([]);
     addAccount.mockResolvedValue(undefined);
     refreshHomeFeed.mockResolvedValue(undefined);
+    clearHomeFeed.mockResolvedValue(undefined);
     invoke.mockImplementation((command: string) => {
       if (command === "get_auth_status") {
         return Promise.resolve({ signedIn: signedInFlag, account: { name: "Shivam" } });

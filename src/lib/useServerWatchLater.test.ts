@@ -136,11 +136,11 @@ describe("useServerWatchLater", () => {
 
     // The second listener is the account-switched one.
     expect(listen.mock.calls[1]?.[0]).toBe("google-account-switched");
-    const handler = listen.mock.calls[1]?.[1] as (() => void) | undefined;
+    const handler = listen.mock.calls[1]?.[1] as ((event: { payload: unknown }) => void) | undefined;
     expect(handler).toBeDefined();
 
     await act(async () => {
-      handler!();
+      handler!({ payload: { channelId: "UC2" } });
     });
     await vi.waitFor(() => expect(getWatchLater).toHaveBeenCalledTimes(2));
     expect(latest.videos.map((item) => item.id)).toEqual(["v2"]);

@@ -20,6 +20,9 @@ import { useHistoryYears } from "../lib/useHistoryYears";
 import { useDebounce } from "../lib/useDebounce";
 import { useHistoryStore } from "../store/useHistoryStore";
 import { useUiStore } from "../store/useUiStore";
+import { SETTINGS } from "../lib/settings/schema";
+import { useBoolPref } from "../lib/usePreference";
+import { ToggleSwitch } from "../components/ui/ToggleSwitch";
 
 interface HistoryProps {
   onPlay: (video: VideoSummary) => void;
@@ -60,6 +63,7 @@ export const History: React.FC<HistoryProps> = ({ onPlay }) => {
   const offset = signedIn ? server.entries.length : localOffset;
   const loadMore = signedIn ? server.loadMore : localLoadMore;
   const showToast = useUiStore((state) => state.showToast);
+  const [pausedHistory, setPausedHistory] = useBoolPref(SETTINGS.PAUSE_WATCH_HISTORY, false);
   const years = useHistoryYears(history);
 
   const debouncedQuery = useDebounce(searchQuery, 200);
@@ -254,6 +258,10 @@ export const History: React.FC<HistoryProps> = ({ onPlay }) => {
               disabled={loading || history.length === 0}
             />
 
+            <label className="flex shrink-0 items-center gap-2 text-sm text-chrome-neutral-300">
+              {getString("settings_pause_watch_history")}
+              <ToggleSwitch checked={pausedHistory} onChange={setPausedHistory} />
+            </label>
             <Button
               type="button"
               variant="secondary"

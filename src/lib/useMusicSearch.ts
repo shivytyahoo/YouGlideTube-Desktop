@@ -6,7 +6,7 @@ import {
   searchMusicTyped,
 } from "./api/music";
 import { getBackendErrorMessage } from "./api/errors";
-import { useSearchHistoryStore } from "../store/useSearchHistoryStore";
+import { useSearchHistoryStore, useVisibleSearchHistory } from "../store/useSearchHistoryStore";
 import type { StringKey } from "./i18n/index";
 import type { MusicSearchSection, YTItem } from "../types/music";
 
@@ -37,8 +37,8 @@ const SUGGESTION_DEBOUNCE_MS = 300;
  * flat list and continuation paging. A song from search plays alone, as
  * YouTube Music does — the service seeds its radio from it.
  */
-export function useMusicSearch(initialQuery?: string) {
-  const [draft, setDraft] = useState(initialQuery ?? "");
+export function useMusicSearch(urlQuery?: string) {
+  const [draft, setDraft] = useState(urlQuery ?? "");
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<MusicSearchFilter | null>(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -52,12 +52,12 @@ export function useMusicSearch(initialQuery?: string) {
   const [recommendedItems, setRecommendedItems] = useState<YTItem[]>([]);
   const requestRef = useRef(0);
   const record = useSearchHistoryStore((s) => s.record);
-  const historyEntries = useSearchHistoryStore((s) => s.entries);
+  // History obeys the history-off and retention settings, as elsewhere.
+  const historyEntries = useVisibleSearchHistory("music");
 
   const matchingHistory = useMemo(() => {
     const needle = draft.trim().toLowerCase();
     return historyEntries
-      .filter((entry) => (entry.scope ?? "video") === "music")
       .filter((entry) => !needle || entry.query.toLowerCase().includes(needle))
       .slice(0, 8);
   }, [draft, historyEntries]);
@@ -147,8 +147,11 @@ export function useMusicSearch(initialQuery?: string) {
     setRecommendedItems([]);
   }, []);
 
-  // Suggestions while typing, as Android shows them under the bar.
+  // Suggestions while typing, as Android shows them under the bar. A
+  // slower answer for an older draft never replaces a newer one's.
+  const suggestionSeqRef = useRef(0);
   useEffect(() => {
+    const seq = ++suggestionSeqRef.current;
     const trimmed = draft.trim();
     if (trimmed === "" || isSearching) {
       setSuggestions([]);
@@ -158,10 +161,12 @@ export function useMusicSearch(initialQuery?: string) {
     const timer = window.setTimeout(() => {
       void getMusicSearchSuggestions(trimmed)
         .then((page) => {
+          if (seq !== suggestionSeqRef.current) return;
           setSuggestions(page.queries);
           setRecommendedItems(page.recommendedItems);
         })
         .catch(() => {
+          if (seq !== suggestionSeqRef.current) return;
           setSuggestions([]);
           setRecommendedItems([]);
         });
@@ -169,15 +174,20 @@ export function useMusicSearch(initialQuery?: string) {
     return () => window.clearTimeout(timer);
   }, [draft, isSearching]);
 
-  // Opened with a preset query (e.g. from music recognition), run the search
-  // instead of auto-focusing, as Android's MusicSearchScreen does.
-  const initialQueryRef = useRef(initialQuery);
+  // The URL query and the search stay in step both ways: opened with a
+  // preset query (e.g. from music recognition) or navigated to a new ?q=
+  // while mounted, that search runs; the page writes the running query
+  // back into ?q=. Clearing the URL returns to the idle screen.
+  const queryRef = useRef("");
+  queryRef.current = query;
+  const urlQueryRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const preset = initialQueryRef.current?.trim();
-    if (preset) void runSearch(preset, null);
-    // Only the opening query runs; later edits are the user's.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const preset = urlQuery?.trim() ?? "";
+    if (urlQueryRef.current === preset) return;
+    urlQueryRef.current = preset;
+    if (preset && preset !== queryRef.current) void runSearch(preset, null);
+    else if (!preset && queryRef.current) clearSearch();
+  }, [urlQuery, runSearch, clearSearch]);
 
   const hasResults = activeFilter
     ? filtered.length > 0

@@ -11,6 +11,8 @@ import {
   type StoredPlaylist,
 } from "./playlistLibrary";
 import { destinationPath } from "./saveToast";
+import { getPlaylistDetails } from "./api/youtube";
+import { loadRemainingPlaylistVideos } from "./playlistPages";
 import { useUiStore } from "../store/useUiStore";
 import {
   SERVER_PLAYLIST_IDS,
@@ -61,10 +63,21 @@ export async function addVideosToServerPlaylistWithToast(
 ): Promise<boolean> {
   const { showToast } = useUiStore.getState();
   try {
-    const taken = await addVideosToServerPlaylist(
-      target.id,
-      videos.map((video) => video.id),
-    );
+    // A second server add of the same video is a duplicate row, not a
+    // no-op: read what the playlist already holds and skip those.
+    const wanted = [...new Set(videos.map((video) => video.id))];
+    let fresh = wanted;
+    try {
+      const details = await getPlaylistDetails(target.id);
+      const existing = details.nextPageToken
+        ? await loadRemainingPlaylistVideos(target.id, details.videos, details.nextPageToken)
+        : details.videos;
+      const held = new Set(existing.map((video) => video.id));
+      fresh = wanted.filter((id) => !held.has(id));
+    } catch (error) {
+      console.warn("Could not read the playlist before adding; adding as asked", error);
+    }
+    const taken = fresh.length > 0 ? await addVideosToServerPlaylist(target.id, fresh) : [];
     const path = destinationPath({ kind: "playlist", id: target.id, name: target.name });
     showToast({
       variant: taken.length > 0 ? "success" : "info",

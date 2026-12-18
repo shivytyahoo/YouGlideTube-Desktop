@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { getAccountSignedIn, setChannelSubscribed } from "./api/account";
+import { getAccountSignedIn, getGuideSubscriptions, setChannelSubscribed } from "./api/account";
 import { confirmAction } from "./dialogs";
 import { getString } from "./i18n/index";
 import { GOOGLE_SIGN_IN_COMPLETED_EVENT } from "./useGoogleAccount";
@@ -47,11 +47,11 @@ async function flushPendingSubscribe() {
   pendingSubscribe = null;
   if (!pending) return;
   const store = useSubscriptionStore.getState();
-  await store.subscribe(pending.channelId, pending.channelName, pending.avatarUrl, { learn: true });
+  await store.subscribe(pending.channelId, pending.channelName, pending.avatarUrl);
   try {
     await setChannelSubscribed(pending.channelId, true);
   } catch {
-    await store.unsubscribe(pending.channelId, { learn: true });
+    await store.unsubscribe(pending.channelId);
     showSubscribeFailed();
   }
 }
@@ -76,7 +76,15 @@ export async function toggleSubscription(
 ): Promise<boolean> {
   const signedIn = await getAccountSignedIn();
   const store = useSubscriptionStore.getState();
-  const active = store.isSubscribed(channelId);
+  // A guide-only channel (subscribed on the account, never saved locally)
+  // is subscribed too: toggling it must unsubscribe, not subscribe again.
+  let guideOnly = false;
+  if (signedIn && !store.isSubscribed(channelId)) {
+    guideOnly = await getGuideSubscriptions()
+      .then((channels) => channels.some((channel) => channel.channelId === channelId))
+      .catch(() => false);
+  }
+  const active = store.isSubscribed(channelId) || guideOnly;
 
   if (!signedIn && !active) {
     const go = await confirmAction({
@@ -92,25 +100,27 @@ export async function toggleSubscription(
   }
 
   if (active) {
-    const removed = await store.unsubscribe(channelId, { learn: true });
+    const removed = await store.unsubscribe(channelId);
     if (!signedIn) return true;
     try {
       await setChannelSubscribed(channelId, false);
       return true;
     } catch {
-      if (removed) await store.restoreSubscription(removed, { learn: true });
+      await store.restoreSubscription(
+        removed ?? { channel: { id: channelId, name: channelName, avatarUrl }, groupNames: [] },
+      );
       showSubscribeFailed();
       return false;
     }
   }
 
-  await store.subscribe(channelId, channelName, avatarUrl, { learn: true });
+  await store.subscribe(channelId, channelName, avatarUrl);
   if (!signedIn) return true;
   try {
     await setChannelSubscribed(channelId, true);
     return true;
   } catch {
-    await store.unsubscribe(channelId, { learn: true });
+    await store.unsubscribe(channelId);
     showSubscribeFailed();
     return false;
   }
@@ -123,16 +133,24 @@ export async function toggleSubscription(
  */
 export async function unsubscribeChannel(
   channelId: string,
+  summary?: { name: string; avatarUrl?: string },
 ): Promise<UnsubscribedChannel | null> {
   const signedIn = await getAccountSignedIn();
   const store = useSubscriptionStore.getState();
-  const removed = await store.unsubscribe(channelId, { learn: true });
-  if (!removed || !signedIn) return removed;
+  const removed = await store.unsubscribe(channelId);
+  if (!signedIn) return removed;
+  // Guide-only: nothing local was removed, but the account still follows
+  // the channel, so the server call must still go out. The Undo entry is
+  // built from the channel summary the caller was showing.
+  const entry: UnsubscribedChannel = removed ?? {
+    channel: { id: channelId, name: summary?.name ?? channelId, avatarUrl: summary?.avatarUrl },
+    groupNames: [],
+  };
   try {
     await setChannelSubscribed(channelId, false);
-    return removed;
+    return entry;
   } catch {
-    await store.restoreSubscription(removed, { learn: true });
+    await store.restoreSubscription(entry);
     showSubscribeFailed();
     return null;
   }
@@ -142,12 +160,12 @@ export async function unsubscribeChannel(
 export async function restoreSubscription(removed: UnsubscribedChannel): Promise<void> {
   const signedIn = await getAccountSignedIn();
   const store = useSubscriptionStore.getState();
-  await store.restoreSubscription(removed, { learn: true });
+  await store.restoreSubscription(removed);
   if (!signedIn) return;
   try {
     await setChannelSubscribed(removed.channel.id, true);
   } catch {
-    await store.unsubscribe(removed.channel.id, { learn: true });
+    await store.unsubscribe(removed.channel.id);
     showSubscribeFailed();
   }
 }

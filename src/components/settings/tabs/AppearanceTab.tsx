@@ -41,8 +41,8 @@ export function AppearanceTab() {
   } = useTheme();
   const [editingTheme, setEditingTheme] = useState<CustomThemeDefinition | null>(null);
   const [, setFollowSystem] = useBoolPref(SETTINGS.THEME_FOLLOW_SYSTEM, false);
-  const [lightThemeId, setLightThemeId] = usePreference(SETTINGS.THEME_LIGHT_ID, "default");
-  const [darkThemeId, setDarkThemeId] = usePreference(SETTINGS.THEME_DARK_ID, "default");
+  const [lightThemeId, setLightThemeId] = usePreference(SETTINGS.THEME_LIGHT_ID, "youglidetube");
+  const [darkThemeId, setDarkThemeId] = usePreference(SETTINGS.THEME_DARK_ID, "youglidetube");
   const [darkStyle, setDarkStyle] = usePreference(SETTINGS.THEME_DARK_STYLE, "dark");
   const [appFont, setAppFont] = usePreference(SETTINGS.APP_FONT, "inter");
   const [customFontName] = usePreference(SETTINGS.APP_FONT_CUSTOM_NAME, "");
@@ -135,7 +135,7 @@ export function AppearanceTab() {
     });
     if (!confirmed) return;
     const saved = await saveCustomThemes(customThemes.filter((item) => item.id !== theme.id));
-    if (saved && themeId === theme.id) await setTheme("default");
+    if (saved && themeId === theme.id) await setTheme("youglidetube");
   };
 
   return (
@@ -162,7 +162,7 @@ export function AppearanceTab() {
         </div>
       </div>
 
-      <section className="mt-8 rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-5">
+      <section data-setting-title={getString("theme_variant")} className="mt-8 rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-5">
         <div>
           <h2 className="text-base font-medium text-chrome-neutral-200">{getString("theme_variant")}</h2>
           <p className="mt-1 text-sm text-chrome-neutral-400">
@@ -338,7 +338,7 @@ export function AppearanceTab() {
 
       <ThemeFileSection />
 
-      <section className="mt-8">
+      <section data-setting-title={getString("theme_presets")} className="mt-8">
         <div className="flex items-end justify-between gap-4">
           <div>
             <h2 className="text-base font-medium text-chrome-neutral-200">{getString("theme_presets")}</h2>
@@ -364,7 +364,7 @@ export function AppearanceTab() {
       </section>
 
       {customThemes.length > 0 && (
-        <section className="mt-8">
+        <section data-setting-title={getString("theme_custom")} className="mt-8">
           <div className="flex items-end justify-between gap-4">
             <div>
               <h2 className="text-base font-medium text-chrome-neutral-200">{getString("theme_custom")}</h2>

@@ -22,6 +22,7 @@ function LinkRow({ icon, label, value, href, onSelect }: { icon: ReactNode; labe
   const Row = select ? 'button' : 'div';
   return (
     <Row
+      data-setting-title={label}
       {...(select ? { type: 'button' as const, onClick: select } : {})}
       className={`flex w-full items-center justify-between px-5 py-4 text-start hover:bg-surface-row-hover transition-colors duration-200 ease-out group ${select ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}
     >
@@ -120,7 +121,7 @@ export function AboutTab() {
 
       <SettingsGroup title={getString('about_links')}>
         <LinkRow icon={<User size={16} />} label={getString('settings_creator')} value="shivytyahoo" href="https://github.com/shivytyahoo" />
-        <LinkRow icon={<Globe size={16} />} label={getString('about_website')} value="github.com/shivytyahoo/YouGlideTube" href="https://github.com/shivytyahoo/YouGlideTube" />
+        <LinkRow icon={<Globe size={16} />} label={getString('about_website')} value="shivytyahoo.github.io/YouGlideTube" href="https://shivytyahoo.github.io/YouGlideTube/" />
         <LinkRow icon={<Globe size={16} />} label={getString('about_link_android')} value="github.com/shivytyahoo/YouGlideTube" href="https://github.com/shivytyahoo/YouGlideTube" />
         <LinkRow icon={<Globe size={16} />} label={getString('about_link_desktop')} value="github.com/shivytyahoo/YouGlideTube-Desktop" href="https://github.com/shivytyahoo/YouGlideTube-Desktop" />
         <LinkRow icon={<Code2 size={16} />} label={getString('about_newpipe_extractor')} value={getString('about_newpipe_extractor_desc')} href="https://github.com/TeamNewPipe/NewPipeExtractor" />
@@ -128,7 +129,7 @@ export function AboutTab() {
 
       <SettingsGroup title={getString('settings_group_updates')}>
         {updateSupport && !updateSupport.supported && updateSupport.reason ? (
-          <div className="px-5 py-4">
+          <div data-setting-title={getString('settings_check_for_updates')} className="px-5 py-4">
             <div className="text-sm font-medium text-chrome-neutral-200">
               {getString(updateBlockedStringKey(updateSupport.reason))}
             </div>
@@ -138,7 +139,7 @@ export function AboutTab() {
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between px-5 py-4">
+            <div data-setting-title={getString('settings_check_for_updates')} className="flex items-center justify-between px-5 py-4">
               <div className="flex-1 min-w-0 me-4">
                 <div className="text-sm font-medium text-chrome-neutral-200">{getString('settings_check_for_updates')}</div>
                 <div className="text-xs text-chrome-neutral-400 mt-0.5">
@@ -150,7 +151,7 @@ export function AboutTab() {
                 {checkingUpdate ? getString('settings_checking') : getString('settings_check_for_updates')}
               </Button>
             </div>
-            <div className="flex items-center justify-between px-5 py-4">
+            <div data-setting-title={getString('settings_auto_update')} className="flex items-center justify-between px-5 py-4">
               <div className="flex-1 min-w-0 me-4">
                 <div className="text-sm font-medium text-chrome-neutral-200">{getString('settings_auto_update')}</div>
                 <div className="text-xs text-chrome-neutral-400 mt-0.5">{getString('settings_auto_update_desc')}</div>

@@ -25,6 +25,7 @@ const LABELS: Record<string, StringKey> = {
   releases: "channel_tab_releases",
   courses: "channel_tab_courses",
   posts: "channel_tab_posts",
+  shows: "channel_tab_shows",
 };
 
 function tabLabel(tab: ChannelTab): string {

@@ -495,6 +495,7 @@ export interface ChannelLink {
 
 export interface ChannelAbout {
   description?: string | null;
+  descriptionRich?: RichText | null;
   countryText?: string | null;
   joinedDateText?: string | null;
   viewCountText?: string | null;
@@ -517,6 +518,8 @@ export interface ShortVideoSummary {
   /** Epoch ms it was saved; missing for Shorts saved before it was kept. */
   addedAtInPlaylist?: number | null;
   durationSeconds?: number | null;
+  /** The reel carries the creator's AI disclosure. Absent means never checked. */
+  isAiDisclosed?: boolean;
 }
 
 export interface PlaylistSummary {
@@ -529,6 +532,8 @@ export interface PlaylistSummary {
 
 export interface PollChoice {
   text: string;
+  /** The endpoint JSON that votes for this choice, when the post carries one. */
+  voteAction?: string | null;
   /** Share of the votes from 0 to 1, when the post shows results. */
   voteRatio?: number | null;
   voteCountText?: string | null;
@@ -536,6 +541,7 @@ export interface PollChoice {
 
 export interface QuizChoice {
   text: string;
+  voteAction?: string | null;
   isCorrect: boolean;
   explanation?: string | null;
 }
@@ -555,6 +561,8 @@ export interface PostSummary {
   authorChannelId?: string | null;
   authorAvatar?: string | null;
   textContent?: string | null;
+  /** The post text with its links (mentions included), when the server sent them. */
+  textRich?: RichText | null;
   attachment?: PostAttachment | null;
   likesCountText?: string | null;
   commentCountText?: string | null;

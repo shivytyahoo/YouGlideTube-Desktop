@@ -52,6 +52,26 @@
   </requires>
 
   <releases>
+    <release version="1.0.7" date="2026-12-18" type="stable">
+      <url type="details">https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.7</url>
+      <description>
+        <p>Stable full-audit release: playback uses the same method as the
+        mobile app (lightest stream per height, keep-alive segment fetching,
+        real buffer cushion), Auto quality with an honest climb limit, mini
+        player and picture-in-picture audio fixes, signed-in Home is the
+        server feed only, endless subscriptions and search, honest playlists,
+        and every setting checked and working.</p>
+      </description>
+    </release>
+    <release version="1.0.6" date="2026-12-02" type="stable">
+      <url type="details">https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.6</url>
+      <description>
+        <p>Refresh and tab re-tap fetch fresh videos everywhere, no hover
+        dimming, seamless mini player and picture-in-picture, AI and
+        auto-dubbed labels, AI Filter, HDR badge, smart resize, and audio
+        locked to the picture through one shared timeline.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-11-21" type="stable">
       <url type="details">https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/tag/v1.0.0</url>
       <description>

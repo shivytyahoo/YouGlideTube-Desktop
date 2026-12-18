@@ -1,6 +1,6 @@
 import type { AudioTrack, CaptionTrack, StreamVariant } from "../../types/video";
 import type { PlaybackRate } from "../../store/usePlayerStore";
-import { codecRank } from "../codecPreference";
+import { codecRank, isMseDecodable } from "../codecPreference";
 
 /** Android's default list: the picker runs to 4x, not 2x. */
 export const DEFAULT_PLAYBACK_RATES: PlaybackRate[] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
@@ -131,9 +131,14 @@ export function filterByPreferredCodec(
   variants: StreamVariant[],
   preferredCodec: string,
 ): StreamVariant[] {
-  if (preferredCodec === "Auto") return variants;
-  const matching = variants.filter((variant) => codecMatches(variant.mimeType, preferredCodec));
-  return matching.length > 0 ? matching : variants;
+  // An explicit codec choice wins, but only among rows this machine can
+  // decode: a preference for a codec MSE refuses falls through to the
+  // lightest decodable rows instead of promising a stream that cannot play.
+  const decodable = variants.filter((variant) => isMseDecodable(variant.mimeType));
+  const pool = decodable.length > 0 ? decodable : variants;
+  if (preferredCodec === "Auto") return pool;
+  const matching = pool.filter((variant) => codecMatches(variant.mimeType, preferredCodec));
+  return matching.length > 0 ? matching : pool;
 }
 
 export function selectPreferredStreamVariant(
@@ -145,12 +150,16 @@ export function selectPreferredStreamVariant(
   const targetHeight = qualityHeight(preferredQuality);
   if (!targetHeight) return null;
 
-  const playable = variants.filter((variant) => variant.isPlayable && (variant.hasAudio || canUseAdaptive));
+  const playableRows = variants.filter((variant) => variant.isPlayable && (variant.hasAudio || canUseAdaptive));
+  const decodable = playableRows.filter((variant) => isMseDecodable(variant.mimeType));
+  const playable = decodable.length > 0 ? decodable : playableRows;
   if (playable.length === 0) return null;
 
   // Resolution first and codec second: no H.264 exists above 1080p, so a codec
-  // filter here would hold a 4K preference at 1080p. HDR only wins when nothing
-  // else reaches that resolution: it has its own, higher bitrate row.
+  // filter here would hold a 4K preference at 1080p. An explicit codec choice
+  // wins at the height; otherwise the lightest codec at that height does
+  // (AV1, then VP9, then H.264 as the decode fallback). HDR only wins when
+  // nothing else reaches that resolution: it has its own, higher bitrate row.
   const codecOrder = (variant: StreamVariant) =>
     (variant.qualityLabel?.includes("HDR") ? 100 : 0)
     + (preferredCodec !== "Auto" && codecMatches(variant.mimeType, preferredCodec) ? 0 : 10)
@@ -162,13 +171,15 @@ export function selectPreferredStreamVariant(
       (left, right) =>
         (right.height || 0) - (left.height || 0) ||
         codecOrder(left) - codecOrder(right) ||
-        (right.bitrate || 0) - (left.bitrate || 0),
+        // Same height, same codec family: the lightest row, not the heaviest.
+        (left.bitrate || 0) - (right.bitrate || 0),
     );
   if (belowOrEqual[0]) return belowOrEqual[0];
 
   return [...playable].sort(
     (left, right) =>
       Math.abs((left.height || 0) - targetHeight) - Math.abs((right.height || 0) - targetHeight) ||
-      codecOrder(left) - codecOrder(right),
+      codecOrder(left) - codecOrder(right) ||
+      (left.bitrate || 0) - (right.bitrate || 0),
   )[0] ?? null;
 }

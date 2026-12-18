@@ -35,6 +35,8 @@ import { useFinishedShortIds, useSubscriptionsHiddenFilter } from "../lib/useWat
 import { splitSubscriptionFeed } from "../lib/subscriptionFeedSplit";
 import { uniqueVideoKeys } from "../lib/videoKeys";
 import { useScrollAnchor } from "../lib/useScrollAnchor";
+import { useInfiniteScroll } from "../lib/useInfiniteScroll";
+import { FilterSelect } from "../components/ui/FilterSelect";
 import type { SubscribedChannel, SubscriptionGroup } from "../store/useSubscriptionStore";
 import type { VideoSummary } from "../types/video";
 import { Checkbox } from "../components/ui/Checkbox";
@@ -117,7 +119,10 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
   /** Unsubscribes, then offers Undo: tapping it re-subscribes, as Android's
    *  `unsubscribeWithUndo` snackbar does. */
   const handleUnsubscribe = useCallback(async (channelId: string) => {
-    const removed = await unsubscribeChannel(channelId);
+    const summary =
+      useSubscriptionStore.getState().subscriptions.find((channel) => channel.id === channelId) ??
+      serverFeed.guideChannels.find((channel) => channel.id === channelId);
+    const removed = await unsubscribeChannel(channelId, summary);
     if (!removed) return;
     useUiStore.getState().showToast({
       message: getString("unsubscribed_from", removed.channel.name),
@@ -128,7 +133,7 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
         },
       ],
     });
-  }, []);
+  }, [serverFeed.guideChannels]);
 
   useEffect(() => {
     loadSubscriptions();
@@ -243,6 +248,7 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
   // Posts is a view of its own beside the groups, which still pick whose posts show, as on Android.
   const [showPostsChip] = useBoolPref(SETTINGS.SUBS_POSTS_CHIP);
   const [showPosts, setShowPosts] = useState(false);
+  const [postsRefreshNonce, setPostsRefreshNonce] = useState(0);
   const postsShown = showPostsChip && showPosts;
   const sortedFeedChannels = useMemo(
     () => sortSubscriptions(feedChannels, sortMode as SubscriptionSortMode, videos),
@@ -276,7 +282,28 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
     });
   }, [isHidden, query, selectedChannelId, selectedGroup, unplayableIds, videos]);
 
-  const { items: aiFilteredVideos, pending: aiPending } = useAiFilteredItems(filteredVideos, !feedLoading);
+  // The server feed's Shorts shelf rows never enter `videos`; merge them
+  // into the shelf input under the same search/group/channel filters.
+  const shelfInput = useMemo(() => {
+    if (!signedIn || serverFeed.shorts.length === 0) return filteredVideos;
+    const known = new Set(filteredVideos.map((video) => video.id));
+    const extra = serverFeed.shorts
+      .filter((video) => !known.has(video.id))
+      .map((video) => ({ ...video, isShort: true }))
+      .filter((video) => {
+        if (isHidden(video) || unplayableIds.has(video.id)) return false;
+        const matchesSearch = !query
+          || video.title.toLowerCase().includes(query)
+          || video.channelName.toLowerCase().includes(query);
+        const matchesChannel = !selectedChannelId || isVideoOfChannel(video, selectedChannelId);
+        const matchesGroup = !selectedGroup
+          || selectedGroup.channelIds.some((channelId) => isVideoOfChannel(video, channelId));
+        return matchesSearch && matchesChannel && matchesGroup;
+      });
+    return [...filteredVideos, ...extra];
+  }, [filteredVideos, isHidden, query, selectedChannelId, selectedGroup, serverFeed.shorts, signedIn, unplayableIds]);
+
+  const { items: aiFilteredVideos, pending: aiPending } = useAiFilteredItems(shelfInput, !feedLoading);
 
   const { shortsForShelf, regularVideos } = useMemo(
     () =>
@@ -303,6 +330,12 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
     feedLoading,
     feedError,
   ]);
+
+  const sentinelRef = useInfiniteScroll({
+    hasNextPage: signedIn && serverFeed.hasMore && !postsShown && !serverFeed.loadMoreFailed,
+    isLoading: serverFeed.loading || serverFeed.loadingMore,
+    onLoadMore: serverFeed.loadMore,
+  });
 
   const handleSelectChannel = (channel: SubscribedChannel) => {
     setSelectedChannelId((current) => current === channel.id ? null : channel.id);
@@ -335,6 +368,10 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
                   variant="tonal"
                   disabled={scanProgress != null || feedLoading}
                   onClick={() => {
+                    if (postsShown) {
+                      setPostsRefreshNonce((nonce) => nonce + 1);
+                      return;
+                    }
                     if (signedIn) {
                       serverFeed.refresh();
                       return;
@@ -397,6 +434,16 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
                     sticky={false}
                     className="min-w-0 flex-1"
                   />
+                  <FilterSelect<SubscriptionSortMode>
+                    label={getString("subscriptions_sort_label")}
+                    value={sortMode as SubscriptionSortMode}
+                    onChange={setSortMode}
+                    options={[
+                      { value: "", label: getString("subscriptions_sort_default") },
+                      { value: "name", label: getString("subscriptions_sort_name") },
+                      { value: "recent", label: getString("subscriptions_sort_recent") },
+                    ]}
+                  />
                   <Button
                     variant="ghost"
                     size="sm"
@@ -410,7 +457,7 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
 
                 {postsShown ? (
                   <section className="pt-4">
-                    <SubscriptionPostsFeed channels={feedChannels} feed={videos} />
+                    <SubscriptionPostsFeed channels={feedChannels} feed={videos} refreshNonce={postsRefreshNonce} />
                   </section>
                 ) : (
                 <>
@@ -431,20 +478,19 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
                     />
                   ) : null}
 
-                  {feedError ? (
-                    <div className="rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-6 text-sm text-chrome-neutral-300">
+                  {feedError && (shortsForShelf.length > 0 || regularVideos.length > 0) ? (
+                    <div className="mb-4 rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-4 text-sm text-chrome-neutral-300">
                       {getString("subscriptions_feed_error")}
                     </div>
-                  ) : feedLoading || aiPending ? (
-                    <VideoGrid loading={true} skeletonCount={10} onPlay={onPlay} />
-                  ) : shortsForShelf.length > 0 || regularVideos.length > 0 ? (
+                  ) : null}
+                  {shortsForShelf.length > 0 || regularVideos.length > 0 ? (
                     <>
                       {shortsForShelf.length > 0 && (
                         <ShortsShelf
                           title={getString("shorts")}
                           shorts={shortsForShelf}
                           onPlay={onPlay}
-                          queueSource={{ kind: "subscriptions", startVideoId: "" }}
+                          queueSource={{ kind: "subscriptions" }}
                         />
                       )}
                       <VideoGrid
@@ -454,7 +500,25 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
                         getVideoKey={getVideoKey}
                         scrollAnchors
                       />
+                      <div ref={sentinelRef} aria-hidden="true" />
+                      {serverFeed.loadingMore ? (
+                        <div className="flex justify-center py-6">
+                          <Loader2 className="animate-spin text-[var(--color-primary)]" size={24} />
+                        </div>
+                      ) : serverFeed.loadMoreFailed ? (
+                        <div className="flex justify-center py-6">
+                          <Button variant="secondary" size="sm" onClick={serverFeed.loadMore}>
+                            {getString("retry")}
+                          </Button>
+                        </div>
+                      ) : null}
                     </>
+                  ) : feedError ? (
+                    <div className="rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-6 text-sm text-chrome-neutral-300">
+                      {getString("subscriptions_feed_error")}
+                    </div>
+                  ) : feedLoading || aiPending ? (
+                    <VideoGrid loading={true} skeletonCount={10} onPlay={onPlay} />
                   ) : (
                     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-chrome-neutral-800 bg-surface-container-low p-10 text-center">
                       <User className="mb-3 text-chrome-neutral-600" size={36} />
@@ -464,6 +528,15 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
                       <p className="mt-1 max-w-md text-sm text-chrome-neutral-400">
                         {getString("subscriptions_empty_latest_hint")}
                       </p>
+                      {!signedIn && subscriptions.length === 0 ? (
+                        <Button
+                          variant="secondary"
+                          className="mt-4"
+                          onClick={() => useUiStore.getState().openSignInDialog()}
+                        >
+                          {getString("sign_in")}
+                        </Button>
+                      ) : null}
                     </div>
                   )}
                 </section>

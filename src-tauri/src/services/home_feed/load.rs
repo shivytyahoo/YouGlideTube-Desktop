@@ -147,6 +147,14 @@ impl HomeFeedService {
         let yt = app.state::<YoutubeService>();
         let pool = app.state::<SqlitePool>();
         let now = now_ms();
+        // Signed in, Home is the server feed only: no local lanes, no
+        // local recommender. Those are guest-only.
+        if yt.is_signed_in() {
+            self.load_server_only(app, generation, &yt, &pool, now)
+                .await;
+            return;
+        }
+        self.inner.feed.lock().unwrap().signed_in = false;
         // The server home feed is the discovery lane's primary source; the
         // starter searches only run when it answers with nothing.
         let server_home = self.server_home_page(&yt).await;
@@ -288,6 +296,64 @@ impl HomeFeedService {
         );
     }
 
+    /// The signed-in load: the server home feed's first page, in the
+    /// server's own order, with only the hygiene filters applied (hidden,
+    /// watched, Shorts/unplayable, the viewer's age limit). No local lane
+    /// is mixed in and nothing is re-ranked locally.
+    async fn load_server_only(
+        &self,
+        app: &AppHandle,
+        generation: u64,
+        yt: &YoutubeService,
+        pool: &SqlitePool,
+        now: u64,
+    ) {
+        let Ok(inputs) = Inputs::load(pool, now).await else {
+            self.settle_without_feed(app, generation, Some(LOCAL_DATA_FAILED));
+            return;
+        };
+        {
+            let mut feed = self.inner.feed.lock().unwrap();
+            feed.signed_in = true;
+            feed.max_video_age_ms = inputs.max_video_age_ms;
+            feed.hides_seen = inputs.hides_seen_videos;
+            feed.subscriptions_kept_off = !inputs.subscriptions_on_home;
+        }
+        let Some(page) = self.server_home_page(yt).await else {
+            self.settle_without_feed(app, generation, Some(NETWORK_FAILED));
+            return;
+        };
+        let has_more = page.continuation.is_some();
+        let cards = server_hygiene(page, &inputs, now);
+        if cards.is_empty() {
+            // A page that hygiene emptied replaces nothing: keep any old
+            // cards and say the refresh did not land.
+            let had_cards = !self.snapshot().cards.is_empty();
+            self.settle_without_feed(app, generation, had_cards.then_some(NETWORK_FAILED));
+            return;
+        }
+        let origins: HashMap<String, Origin> = cards
+            .iter()
+            .map(|card| (card.id().to_string(), Origin::new(OriginKind::Server, None)))
+            .collect();
+        let painted = self.update(app, generation, |feed| {
+            feed.snapshot.cards.clone_from(&cards);
+            feed.snapshot.origins.clone_from(&origins);
+            feed.snapshot.loading = false;
+            feed.snapshot.has_more = has_more;
+            feed.snapshot.load_more_failed = false;
+            feed.snapshot.error = None;
+            feed.loaded_at = now;
+            feed.subs_backlog.clear();
+            feed.memory_quota = 0;
+            feed.related_picks.clear();
+            feed.signed_in = true;
+        });
+        if painted {
+            let _ = cache::save_last_feed(pool, &cards, &origins, now).await;
+        }
+    }
+
     /// One page of the server home feed, when it answers with videos:
     /// the signed-in account's personal feed, or the generic feed when
     /// signed out. Records its chips and continuation for the chips row
@@ -402,8 +468,10 @@ impl HomeFeedService {
             feed.snapshot.loading = false;
             if feed.snapshot.cards.is_empty() {
                 feed.snapshot.has_more = false;
-                feed.snapshot.error = error.map(str::to_string);
             }
+            // The error is reported even when the old cards stay on
+            // screen, so a failed refresh is never silent.
+            feed.snapshot.error = error.map(str::to_string);
         });
     }
 
@@ -1128,4 +1196,19 @@ fn followed_channels(followed: &HashSet<String>) -> Vec<String> {
 /// Videos the viewer hid never open a related lane.
 pub(super) fn inputs_disliked(inputs: &Inputs) -> HashSet<String> {
     inputs.exclusions.hidden_videos().clone()
+}
+
+/// A server page's cards in server order, hygiene-filtered and deduped:
+/// the only shaping signed-in Home (and its server chips) ever applies.
+pub(super) fn server_hygiene(page: ServerFeedPage, inputs: &Inputs, now: u64) -> Vec<Card> {
+    let mut seen = HashSet::new();
+    page.videos
+        .into_iter()
+        .chain(page.shorts)
+        .map(|video| Card::from_summary(video, now))
+        .filter(|card| seen.insert(card.id().to_string()))
+        .filter(Card::is_valid)
+        .filter(|card| !inputs.watched.contains(card.id()))
+        .filter(|card| !inputs.exclusions.hides(card))
+        .collect()
 }

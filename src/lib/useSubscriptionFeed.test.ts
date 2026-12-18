@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { recentUploadsPerChannel, useSubscriptionFeed } from "./useSubscriptionFeed";
+import { useSubscriptionFeed } from "./useSubscriptionFeed";
 import { setSetting } from "./api/db";
 import { streamSubscriptionRssFeed, type SubscriptionRssFeed } from "./api/youtube";
 import { useUiStore } from "../store/useUiStore";
@@ -17,20 +17,6 @@ vi.mock("./api/youtube", () => ({
 vi.mock("./api/db", () => ({ getSetting: vi.fn().mockResolvedValue(null), setSetting: vi.fn().mockResolvedValue(undefined) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-describe("recentUploadsPerChannel", () => {
-  it("keeps the first six uploads of each channel and drops ones without a channel", () => {
-    const videos = [
-      ...Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, title: "a", channelName: "A", channelId: "UCa" })),
-      { id: "b0", title: "b", channelName: "B", channelId: "UCb" },
-      { id: "x", title: "x", channelName: "X" },
-    ];
-    const kept = recentUploadsPerChannel(videos);
-    expect(kept.filter((video) => video.channelId === "UCa")).toHaveLength(6);
-    expect(kept.map((video) => video.id)).toContain("b0");
-    expect(kept.map((video) => video.id)).not.toContain("x");
-  });
-});
 
 describe("refreshing a group of channels", () => {
   const upload = (id: string, channelId: string): VideoSummary => ({ id, title: id, channelName: channelId, channelId });

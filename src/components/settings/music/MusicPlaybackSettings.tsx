@@ -5,7 +5,6 @@ import { Select } from '../../ui/Select';
 import { useBoolPref, usePreference } from '../../../lib/usePreference';
 import { getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { useMusicPlayerStore } from '../../../store/useMusicPlayerStore';
 import { IS_LINUX_RUNTIME } from '../../../lib/platform';
 
@@ -23,7 +22,6 @@ export function MusicPlaybackSettings() {
   const radioEnabled = useMusicPlayerStore((state) => state.radioEnabled);
   const toggleRadio = useMusicPlayerStore((state) => state.toggleRadio);
   const [endlessRadio, setEndlessRadio] = useBoolPref(SETTINGS.MUSIC_ENDLESS_RADIO, true);
-  const qualityDisabled = isSettingDisabledUntilWired(SETTINGS.MUSIC_AUDIO_QUALITY);
   const swipeOptions = [
     { value: 'PLAY_NEXT', label: getString('music_play_next') },
     { value: 'MOVE_TO_END', label: getString('music_move_to_end') },
@@ -32,8 +30,8 @@ export function MusicPlaybackSettings() {
 
   return (
     <SettingsGroup title={getString('settings_group_music_playback')}>
-      <SettingItem title={getString('settings_music_audio_quality')} description={getString('settings_music_audio_quality_desc')} disabled={qualityDisabled}>
-        <Select value={audioQuality} onChange={setAudioQuality} disabled={qualityDisabled} options={[
+      <SettingItem title={getString('settings_music_audio_quality')} description={getString('settings_music_audio_quality_desc')}>
+        <Select value={audioQuality} onChange={setAudioQuality} options={[
           { value: 'Auto', label: getString('quality_auto') }, { value: 'High', label: getString('settings_option_high') },
           { value: 'Medium', label: getString('settings_option_medium') }, { value: 'Low', label: getString('settings_option_low') },
         ]} />

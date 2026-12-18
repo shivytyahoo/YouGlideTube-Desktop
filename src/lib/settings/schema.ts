@@ -14,7 +14,7 @@ export type SettingArea =
   | "data"
   | "extensions";
 export type SettingReadiness = "wired" | "partial" | "persisted-only" | "deferred";
-export type SettingVisibility = "visible" | "disabled-until-wired" | "internal";
+export type SettingVisibility = "visible" | "internal";
 export type SettingExportScope = "app-data" | "private" | "internal";
 
 export interface SettingDefinition {
@@ -731,14 +731,14 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.AUTO_DELETE_SEARCH_HISTORY, "content", false, "wired"),
   num(SETTINGS.SEARCH_HISTORY_RETENTION_DAYS, "content", 90, "wired", 1, 3650),
 
-  str(SETTINGS.DEFAULT_QUALITY_WIFI, "quality", "1080p", "wired", QUALITY_VALUES),
+  str(SETTINGS.DEFAULT_QUALITY_WIFI, "quality", "Auto", "wired", QUALITY_VALUES),
   str(SETTINGS.PLAYBACK_METHOD, "quality", "auto", "wired", ["auto", "visionos", "ios_producer", "android_vr", "kids", "sabr", "tv"]),
   str(SETTINGS.FALLBACK_VIDEO_CODEC, "quality", "Auto", "wired", ["Auto", "H.264", "VP9", "AV1"]),
   bool(SETTINGS.GROUPED_QUALITY_SELECTOR, "quality", false, "wired"),
   str(SETTINGS.FEED_PREVIEW_QUALITY, "quality", "auto", "wired", ["auto", "low", "high"]),
   str(SETTINGS.SHORTS_PREVIEW_QUALITY, "quality", "auto", "wired", ["auto", "low", "high"]),
   str(SETTINGS.THUMBNAIL_QUALITY, "quality", "auto", "wired", ["auto", "standard", "high"]),
-  str(SETTINGS.DEFAULT_VIDEO_CODEC, "quality", "H.264", "wired", ["Auto", "H.264", "VP9", "AV1"]),
+  str(SETTINGS.DEFAULT_VIDEO_CODEC, "quality", "Auto", "wired", ["Auto", "H.264", "VP9", "AV1"]),
   bool(SETTINGS.FAST_QUALITY_SWITCH_ENABLED, "quality", false, "wired"),
   str(SETTINGS.SHORTS_QUALITY_WIFI, "quality", "720p", "wired", QUALITY_VALUES),
   bool(SETTINGS.SHORTS_GROUPED_QUALITY, "quality", false, "wired"),
@@ -763,8 +763,8 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.BUFFER_PROFILE, "network", "STABLE", "wired", ["AGGRESSIVE", "STABLE", "DATASAVER", "CUSTOM"]),
   num(SETTINGS.MIN_BUFFER_MS, "network", 30000, "wired", 5000, 120000),
   num(SETTINGS.MAX_BUFFER_MS, "network", 50000, "wired", 25000, 120000),
-  num(SETTINGS.BUFFER_FOR_PLAYBACK_MS, "network", 2500, "partial", 500, 5000),
-  num(SETTINGS.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS, "network", 5000, "partial", 2500, 10000),
+  num(SETTINGS.BUFFER_FOR_PLAYBACK_MS, "network", 2500, "wired", 500, 5000),
+  num(SETTINGS.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS, "network", 5000, "wired", 2500, 10000),
   bool(SETTINGS.REMOTE_SIGNATURE_FALLBACK, "network", true, "wired"),
   bool(SETTINGS.LONG_READ_AHEAD, "network", false, "wired"),
   bool(SETTINGS.DISK_READ_AHEAD, "network", true, "wired"),
@@ -789,8 +789,10 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.DOWNLOAD_NOTIFICATIONS, "downloads", true, "wired"),
   bool(SETTINGS.PARALLEL_DOWNLOAD_ENABLED, "downloads", true, "wired"),
   num(SETTINGS.DOWNLOAD_THREADS, "downloads", 3, "wired", 1, 8),
-  str(SETTINGS.DOWNLOAD_LOCATION, "downloads", "", "wired"),
-  str(SETTINGS.MUSIC_DOWNLOAD_LOCATION, "downloads", "", "wired"),
+  // Paths on this computer: restoring them elsewhere would point downloads
+  // at a folder that may not exist there, so they never leave this install.
+  str(SETTINGS.DOWNLOAD_LOCATION, "downloads", "", "wired", undefined, "visible", "internal"),
+  str(SETTINGS.MUSIC_DOWNLOAD_LOCATION, "downloads", "", "wired", undefined, "visible", "internal"),
   bool(SETTINGS.DOWNLOAD_POSTER_SIDECAR, "downloads", false, "wired"),
   bool(SETTINGS.DOWNLOAD_LYRICS_FILE, "downloads", true, "wired"),
   bool(SETTINGS.AUTO_DOWNLOAD_OPENED_VIDEOS, "downloads", false, "wired"),

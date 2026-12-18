@@ -6,7 +6,7 @@ import { usePlayerStore } from "../../store/usePlayerStore";
 import { showDownloadNotification } from "../api/downloads";
 import { getString, type StringKey } from "../i18n/index";
 import { SETTINGS } from "../settings/schema";
-import { bedtimeState, nextBedtimeAt } from "./bedtime";
+import { bedtimeState, isInSleepWindow, nextBedtimeAt } from "./bedtime";
 import { BreakClock } from "./breakClock";
 
 const TICK_MS = 15_000;
@@ -34,6 +34,8 @@ export function useWellbeingReminders() {
   const breakMinutes = Number(useAppSettingsStore((s) => s.values[SETTINGS.BREAK_FREQUENCY]) ?? "30");
   const bedtimeOn = useAppSettingsStore((s) => s.values[SETTINGS.BEDTIME_REMINDER] === "true");
   const bedtimeStart = useAppSettingsStore((s) => s.values[SETTINGS.BEDTIME_START]) ?? "23:00";
+  const bedtimeEnd = useAppSettingsStore((s) => s.values[SETTINGS.BEDTIME_END]) ?? "07:00";
+  const notificationsOn = useAppSettingsStore((s) => s.values[SETTINGS.NOTIFICATIONS_ENABLED] !== "false");
 
   useEffect(() => {
     if (!breakOn) return;
@@ -52,10 +54,15 @@ export function useWellbeingReminders() {
       else clock.onHidden(now);
       if (clock.remainingMs(frequencyMs, now) > 0) return;
       clock.restart(now);
+      // The master notifications switch and the sleep window both silence
+      // break reminders; the clock restarts either way so neither ending
+      // fires a backlog reminder at once.
+      if (!notificationsOn) return;
+      if (bedtimeOn && isInSleepWindow(bedtimeStart, bedtimeEnd, now)) return;
       notify("reminder_break_title", "reminder_break_body");
     }, TICK_MS);
     return () => clearInterval(timer);
-  }, [breakOn, breakMinutes]);
+  }, [breakOn, breakMinutes, notificationsOn, bedtimeOn, bedtimeStart, bedtimeEnd]);
 
   useEffect(() => {
     if (!bedtimeOn) return;
@@ -65,9 +72,9 @@ export function useWellbeingReminders() {
       const now = Date.now();
       const state = bedtimeState(armedAt!, now);
       if (state === "wait") return;
-      if (state === "notify") notify("reminder_bedtime_title", "reminder_bedtime_body");
+      if (state === "notify" && notificationsOn) notify("reminder_bedtime_title", "reminder_bedtime_body");
       armedAt = nextBedtimeAt(bedtimeStart, now);
     }, TICK_MS);
     return () => clearInterval(timer);
-  }, [bedtimeOn, bedtimeStart]);
+  }, [bedtimeOn, bedtimeStart, notificationsOn]);
 }

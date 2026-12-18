@@ -36,11 +36,11 @@ export function ChannelsStep({ onRequestSignIn }: { onRequestSignIn?: () => void
   const toggleSubscribed = async (channel: (typeof channels)[number]) => {
     const { isSubscribed, subscribe, unsubscribe } = useSubscriptionStore.getState();
     if (isSubscribed(channel.channelId)) {
-      void unsubscribe(channel.channelId, { learn: true });
+      void unsubscribe(channel.channelId);
       return;
     }
     if (!(await signInGate())) return;
-    void subscribe(channel.channelId, channel.name, channel.avatarUrl ?? undefined, { learn: true });
+    void subscribe(channel.channelId, channel.name, channel.avatarUrl ?? undefined);
   };
 
   return (

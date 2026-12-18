@@ -123,6 +123,17 @@ export function useShortsFeed(
   const continuationRef = useRef<string | null>(null);
   const inFlightRef = useRef(false);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  // The seen set only dedupes fresh pages; cap it so a long session cannot
+  // grow it without bound (oldest ids leave first).
+  const noteSeen = useCallback((ids: Iterable<string>) => {
+    const seen = seenIdsRef.current;
+    for (const id of ids) seen.add(id);
+    while (seen.size > 300) {
+      const oldest = seen.values().next().value;
+      if (oldest === undefined) break;
+      seen.delete(oldest);
+    }
+  }, []);
   const waitingToHandOverRef = useRef(false);
   /** The channel tab still to page through before the queue hands over to the feed. */
   const channelRef = useRef<{ channelId: string; pageToken: string | null } | null>(null);
@@ -134,7 +145,7 @@ export function useShortsFeed(
     setLoading(true);
     setError(null);
     seenIdsRef.current = new Set();
-    queuedItems.forEach((item) => seenIdsRef.current.add(item.id));
+    noteSeen(queuedItems.map((item) => item.id));
     setItems(queuedItems);
     waitingToHandOverRef.current = false;
     channelRef.current =
@@ -166,14 +177,14 @@ export function useShortsFeed(
       if (!result || cancelled) return;
       const [feed, finished] = result;
       const mergedItems = mergeInitialItems(visibleFetchedShorts(feed.items, finished), queuedItems);
-      mergedItems.forEach((s) => seenIdsRef.current.add(s.id));
+      noteSeen(mergedItems.map((s) => s.id));
       setItems(mergedItems);
       continuationRef.current = feed.continuation;
     }).catch((e) => {
       console.error("[shorts] feed error:", e);
       if (!cancelled) {
         if (queuedItems.length > 0) {
-          queuedItems.forEach((item) => seenIdsRef.current.add(item.id));
+          noteSeen(queuedItems.map((item) => item.id));
           setItems(queuedItems);
         }
         setError(String(e));
@@ -182,7 +193,7 @@ export function useShortsFeed(
     return () => {
       cancelled = true;
     };
-  }, [seedId, initialSeedItem, initialQueue, queueEnd, queueSource, refreshNonce]);
+  }, [seedId, initialSeedItem, initialQueue, queueEnd, queueSource, refreshNonce, noteSeen]);
 
   const loadMore = useCallback(async () => {
     if (queueEnd === "stop") return;
@@ -207,7 +218,7 @@ export function useShortsFeed(
           finished,
         ).filter((s) => !seenIdsRef.current.has(s.id));
         if (fresh.length) {
-          fresh.forEach((s) => seenIdsRef.current.add(s.id));
+          noteSeen(fresh.map((s) => s.id));
           setItems((prev) => [...prev, ...fresh]);
         }
         return;
@@ -222,7 +233,7 @@ export function useShortsFeed(
       continuationRef.current = feed.continuation;
       const fresh = visibleFetchedShorts(feed.items, finished).filter((s) => !seenIdsRef.current.has(s.id));
       if (fresh.length) {
-        fresh.forEach((s) => seenIdsRef.current.add(s.id));
+        noteSeen(fresh.map((s) => s.id));
         setItems((prev) => [...prev, ...fresh]);
       }
     } catch (e) {
@@ -231,7 +242,7 @@ export function useShortsFeed(
       inFlightRef.current = false;
       setLoadingMore(false);
     }
-  }, [queueEnd, seedId]);
+  }, [queueEnd, seedId, noteSeen]);
 
   /** Puts the opened Short's own chain right after it. Saved Shorts keeps its list as it is. */
   const moreLikeThis = useCallback(
@@ -241,7 +252,7 @@ export function useShortsFeed(
         const [feed, finished] = await Promise.all([fetchFeedShorts(short.id), loadFinishedShortIds()]);
         const fresh = visibleFetchedShorts(feed.items, finished).filter((item) => !seenIdsRef.current.has(item.id));
         if (fresh.length === 0) return;
-        fresh.forEach((item) => seenIdsRef.current.add(item.id));
+        noteSeen(fresh.map((item) => item.id));
         setItems((previous) => {
           const at = previous.findIndex((item) => item.id === short.id);
           return at < 0 ? [...previous, ...fresh] : [...previous.slice(0, at + 1), ...fresh, ...previous.slice(at + 1)];
@@ -250,11 +261,12 @@ export function useShortsFeed(
         console.warn("[shorts] more like this failed", e);
       }
     },
-    [queueEnd],
+    [queueEnd, noteSeen],
   );
 
-  const reset = useCallback(() => {
-    void resetShortsFeed();
+  const trimHead = useCallback((count: number) => {
+    if (count <= 0) return;
+    setItems((prev) => prev.slice(count));
   }, []);
 
   /** Reloads the queue from the top, as an error retry does. */
@@ -262,5 +274,5 @@ export function useShortsFeed(
     setRefreshNonce((value) => value + 1);
   }, []);
 
-  return { items, loading, loadingMore, error, loadMore, moreLikeThis, reset, retry };
+  return { items, loading, loadingMore, error, loadMore, moreLikeThis, trimHead, retry };
 }

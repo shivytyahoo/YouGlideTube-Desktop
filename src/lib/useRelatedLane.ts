@@ -29,6 +29,7 @@ export function useRelatedLane(videoId: string | undefined, shown: boolean, fetc
   const [continuation, setContinuation] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
   const videoRef = useRef(videoId);
 
   useEffect(() => {
@@ -37,6 +38,7 @@ export function useRelatedLane(videoId: string | undefined, shown: boolean, fetc
     const cached = cache?.videoId === videoId ? cache : null;
     setItems(cached?.relatedVideos ?? []);
     setContinuation(cached?.relatedContinuation ?? null);
+    loadingMoreRef.current = false;
     setLoadingMore(false);
     setLoading(shown && !cached?.relatedVideos?.length);
   }, [videoId, shown]);
@@ -80,7 +82,10 @@ export function useRelatedLane(videoId: string | undefined, shown: boolean, fetc
   }, [videoId, shown, fetchEnabled, retryNonce]);
 
   const loadMore = useCallback(() => {
-    if (!videoId || !continuation || loadingMore) return;
+    // The sentinel and the button can ask in the same tick; the ref makes
+    // the append single-flight before the state update lands.
+    if (!videoId || !continuation || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     getMoreRelatedVideos(continuation)
       .then((page) => {
@@ -97,9 +102,10 @@ export function useRelatedLane(videoId: string | undefined, shown: boolean, fetc
       })
       .catch((error) => console.warn("Failed to load more related content", error))
       .finally(() => {
+        loadingMoreRef.current = false;
         if (videoRef.current === videoId) setLoadingMore(false);
       });
-  }, [videoId, continuation, loadingMore]);
+  }, [videoId, continuation]);
 
   return { items, loading, hasMore: Boolean(continuation), loadingMore, loadMore };
 }

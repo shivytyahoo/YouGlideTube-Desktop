@@ -1,15 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
 import { useUiStore } from "../store/useUiStore";
-import { getAccountSignedIn } from "../lib/api/account";
+import { useGoogleAccount } from "../lib/useGoogleAccount";
 import { useFeedHiddenFilter } from "../store/useFeedActionsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { getString } from "../lib/i18n/index";
 import { SETTINGS } from "../lib/settings/schema";
 import { useHomeFeed } from "../lib/useHomeFeed";
-import { useAiFilteredItems } from "../lib/useAiFilter";
+import { useAiDisclosedIds, useAiFilteredItems } from "../lib/useAiFilter";
 import { useContinueWatching } from "../lib/useContinueWatching";
 import { useFeedVisibilityFilter } from "../lib/useWatchedFilter";
 import { useGridStyle } from "../lib/useGridColumns";
@@ -36,7 +36,7 @@ import type { VideoSummary } from "../types/video";
 import { VideoGrid } from "../components/video/VideoGrid";
 import { VideoShelf } from "../components/shelf/VideoShelf";
 import { ShortsShelf } from "../components/shelf/ShortsShelf";
-import { useHomeShortsShelf } from "../lib/useHomeShortsShelf";
+import { forgetHomeShortsShelf, useHomeShortsShelf } from "../lib/useHomeShortsShelf";
 import { useShortsEnabled } from "../lib/useShortsContent";
 import { HomeFeedFooter } from "../components/home/HomeFeedFooter";
 import { HomeFeedMessage } from "../components/home/HomeFeedMessage";
@@ -69,24 +69,14 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   const setQueue = usePlayerStore((state) => state.setQueue);
   const scrollContainer = useScrollContainer();
   const openSignInDialog = useUiStore((state) => state.openSignInDialog);
-  // Null until the backend answers, so a signed-in feed never flashes the guest banner.
-  const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  useEffect(() => {
-    let alive = true;
-    getAccountSignedIn()
-      .then((value) => {
-        if (alive) setSignedIn(value);
-      })
-      .catch(() => {
-        if (alive) setSignedIn(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // Null until the account state is known, so a signed-in feed never
+  // flashes the guest banner; sign-in/out/switch updates it live.
+  const { status: accountStatus, statusKnown } = useGoogleAccount();
+  const signedIn: boolean | null = !statusKnown ? null : accountStatus === "signed-in";
+  const showToast = useUiStore((state) => state.showToast);
   const { snapshot, failed, refresh, retryMore, reportViewport } = useHomeFeed(homeFeedEnabled);
   const continueWatching = useContinueWatching(continueWatchingEnabled);
-  const chips = useHomeChips(homeFeedEnabled);
+  const chips = useHomeChips(homeFeedEnabled, signedIn);
   const chipOptions = useMemo(() => {
     const labels = new Map([
       [ALL_CHIP, getString("home_chip_all")],
@@ -97,7 +87,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
       [LIVE_CHIP, getString("home_chip_live")],
       [WATCHED_CHIP, getString("home_chip_watched")],
     ]);
-    const options = visibleChipKeys(chips.chips, chips.selected).map((key) => ({ key, label: labels.get(key) ?? key }));
+    const options = visibleChipKeys(chips.chips, chips.selected, signedIn === true).map((key) => ({ key, label: labels.get(key) ?? key }));
     // Guests get Discover at the end of the row; it opens Explore.
     if (signedIn === false) options.push({ key: DISCOVER_CHIP, label: getString("home_chip_discover") });
     return options;
@@ -122,9 +112,26 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
     chipVideosRaw,
     chips.feed?.status === "ready",
   );
+  const mixVideoIds = useMemo(
+    () =>
+      chips.feed?.status === "ready"
+        ? chips.feed.mixes.flatMap((mix) => [mix.seed.id, ...mix.videos.map((video) => video.id)])
+        : [],
+    [chips.feed],
+  );
+  const { disclosed: mixAiDisclosed, pending: mixAiPending } = useAiDisclosedIds(
+    mixVideoIds,
+    chips.feed?.status === "ready",
+  );
   const chipMixes = useMemo(
-    () => (chips.feed?.status === "ready" ? visibleHomeMixes(chips.feed.mixes, isHiddenFromRewatch) : []),
-    [chips.feed, isHiddenFromRewatch],
+    () =>
+      chips.feed?.status === "ready"
+        ? visibleHomeMixes(
+            chips.feed.mixes,
+            (video) => isHiddenFromRewatch(video) || mixAiDisclosed.has(video.id),
+          )
+        : [],
+    [chips.feed, isHiddenFromRewatch, mixAiDisclosed],
   );
   const playMix = useCallback(
     (mix: HomeMix) => {
@@ -137,10 +144,16 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   const [refreshing, setRefreshing] = useState(false);
   const gridStyle = useGridStyle();
 
+  const [shelfNonce, setShelfNonce] = useState(0);
   const handleRefresh = useCallback(() => {
     setRefreshing(true);
+    // Refresh reloads everything on screen: the All feed, the chosen
+    // chip's list and the Shorts shelf, not just the feed behind them.
+    forgetHomeShortsShelf();
+    setShelfNonce((nonce) => nonce + 1);
+    if (chips.selected !== ALL_CHIP) chips.reload();
     void refresh().finally(() => setRefreshing(false));
-  }, [refresh]);
+  }, [refresh, chips.selected, chips.reload]);
 
   const pullToRefresh = usePullToRefresh(scrollContainer, {
     onRefresh: handleRefresh,
@@ -180,7 +193,34 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   );
   const shortsShelvesEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SHORTS_SHELF_ENABLED] !== "false");
   const shortsEnabled = useShortsEnabled();
-  const homeShorts = useHomeShortsShelf(homeFeedEnabled && homeShortsEnabled && shortsShelvesEnabled && shortsEnabled);
+  const homeShorts = useHomeShortsShelf(homeFeedEnabled && homeShortsEnabled && shortsShelvesEnabled && shortsEnabled, shelfNonce);
+  const prevSignedInRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (signedIn === null) return;
+    if (prevSignedInRef.current !== null && prevSignedInRef.current !== signedIn) {
+      forgetHomeShortsShelf();
+      setShelfNonce((nonce) => nonce + 1);
+    }
+    prevSignedInRef.current = signedIn;
+  }, [signedIn]);
+
+  // A failed refresh keeps the cards on screen and says so, once per load.
+  const toastedErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    const failure = snapshot.error ?? (failed ? "invoke" : null);
+    if (!failure || snapshot.loading || snapshot.cards.length === 0) return;
+    const key = `${snapshot.generation}:${failure}`;
+    if (toastedErrorRef.current === key) return;
+    toastedErrorRef.current = key;
+    showToast({ variant: "error", message: getString("home_refresh_failed") });
+  }, [snapshot.error, snapshot.loading, snapshot.cards.length, snapshot.generation, failed, showToast]);
+
+  useEffect(() => {
+    if (chips.refreshFailedAt > 0) {
+      showToast({ variant: "error", message: getString("home_refresh_failed") });
+    }
+  }, [chips.refreshFailedAt, showToast]);
+
   const shelfVideos = useMemo(
     () => continueWatching.videos.filter((video) => !isHidden(video)),
     [continueWatching.videos, isHidden],
@@ -230,7 +270,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
           action={retryButton}
         />
       );
-    } else if (chipMixes.length > 0) {
+    } else if (chipMixes.length > 0 && !mixAiPending) {
       body = (
         <div className="video-grid gap-y-8 pb-8" style={gridStyle}>
           {chipMixes.map((mix) => (
@@ -238,7 +278,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
           ))}
         </div>
       );
-    } else if (chipAiPending) {
+    } else if (chipAiPending || mixAiPending) {
       // A never-shown chip list waits for its disclosure check; the empty
       // state below is only for a list proven to have nothing to show.
       body = <VideoGrid loading onPlay={onPlay} />;
@@ -293,6 +333,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
           onAddToQueue={onAddToQueue}
           insertNode={homeShelves}
           trackImpressions
+          layout={homeLayout}
           getReason={reasonOf}
           getReasonLine={reasonLineOf}
           onLastVisibleIndex={handleLastVisible}
@@ -309,6 +350,11 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
     );
   }
 
+  // Continue Watching and the Shorts shelf stay visible above an empty,
+  // failed or still-loading All feed, not only inside a non-empty grid.
+  const shelvesAbove =
+    homeFeedEnabled && !chips.feed && visibleVideos.length === 0 ? homeShelves : null;
+
   // `<main>` above owns the scroll; an auto-height block here would only add a painted layer.
   return (
     <div className="flex-1 space-y-6 px-8 py-6">
@@ -324,6 +370,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
       {homeFeedEnabled && (
         <HomeChipRow chips={chipOptions} selected={chips.selected} onSelect={handleSelectChip} />
       )}
+      {shelvesAbove}
       {body}
     </div>
   );

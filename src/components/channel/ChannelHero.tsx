@@ -11,6 +11,7 @@ import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { youtubeChannelUrl } from "../../lib/youtubeUrl";
 import { useUiStore } from "../../store/useUiStore";
 import { joinIsolated } from "../../lib/direction";
+import { LinkedText } from "../watch/LinkedText";
 
 interface ChannelHeroProps {
   channelInfo: ChannelDetails;
@@ -82,26 +83,33 @@ export const ChannelHero: React.FC<ChannelHeroProps> = ({ channelInfo, onOpenAbo
 
         <ChannelNote channelInfo={channelInfo} />
 
-        {channelInfo.description && (
-          <button
-            type="button"
-            className="group mb-8 block max-w-3xl text-start"
-            onClick={() => (onOpenAbout ? onOpenAbout() : setDescExpanded((open) => !open))}
-          >
-            <span dir="auto"
-              className={`block text-sm leading-relaxed text-chrome-neutral-400 transition-colors group-hover:text-chrome-neutral-300 ${
+        {channelInfo.description ? (
+          <div className="mb-8 max-w-3xl">
+            <span
+              dir="auto"
+              className={`block text-sm leading-relaxed text-chrome-neutral-400 ${
                 descExpanded ? "whitespace-pre-wrap" : "line-clamp-2"
               }`}
             >
-              {channelInfo.description}
+              <LinkedText text={channelInfo.description} />
             </span>
-            {!descExpanded && (
-              <span className="mt-1 block text-xs font-semibold text-chrome-neutral-500">
-                {getString("channel_about_more")}
-              </span>
-            )}
+            <button
+              type="button"
+              className="mt-1 block text-xs font-semibold text-chrome-neutral-500 transition-colors hover:text-chrome-neutral-300"
+              onClick={() => (onOpenAbout ? onOpenAbout() : setDescExpanded((open) => !open))}
+            >
+              {getString("channel_about_more")}
+            </button>
+          </div>
+        ) : onOpenAbout ? (
+          <button
+            type="button"
+            className="mb-8 block text-sm font-semibold text-chrome-neutral-400 transition-colors hover:text-chrome-neutral-200"
+            onClick={onOpenAbout}
+          >
+            {getString("about")}
           </button>
-        )}
+        ) : null}
       </div>
     </div>
   );

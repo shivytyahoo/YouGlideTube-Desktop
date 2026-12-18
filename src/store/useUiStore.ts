@@ -85,8 +85,6 @@ const saveSubsSectionCollapsed = (collapsed: boolean) => {
 
 interface UiState {
   activeTab: ActiveTab;
-  searchQuery: string;
-  isSearching: boolean;
   isSidebarExpanded: boolean;
   isWatchSidebarOpen: boolean;
   isSubsSectionCollapsed: boolean;
@@ -99,8 +97,6 @@ interface UiState {
   pageRefreshNonce: number;
   requestPageRefresh: () => void;
   setActiveTab: (tab: ActiveTab) => void;
-  setSearchQuery: (query: string) => void;
-  setIsSearching: (isSearching: boolean) => void;
   setWatchSidebarOpen: (open: boolean) => void;
   showToast: (toast: ShowToastOptions) => void;
   /** With an id, only dismisses that toast, so a toast on its way out cannot close a newer one. */
@@ -112,8 +108,6 @@ interface UiState {
 
 export const useUiStore = create<UiState>((set) => ({
   activeTab: "home",
-  searchQuery: "",
-  isSearching: false,
   isSidebarExpanded: getSavedSidebarExpanded(),
   isWatchSidebarOpen: false,
   isSubsSectionCollapsed: getSavedSubsSectionCollapsed(),
@@ -130,8 +124,6 @@ export const useUiStore = create<UiState>((set) => ({
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
-  setIsSearching: (isSearching) => set({ isSearching }),
   setWatchSidebarOpen: (isWatchSidebarOpen) => set({ isWatchSidebarOpen }),
   showToast: ({ title, message, variant = "info", durationMs, actions = [], image, imageShape }) => set({
     toast: {

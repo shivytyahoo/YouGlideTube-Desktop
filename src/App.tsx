@@ -323,7 +323,7 @@ function App() {
             <Channel onPlay={handlePlayVideo} onAddToQueue={handleAddToQueue} />
           } />
           <Route path="playlists" element={
-            <Playlists onPlay={handlePlayVideo} />
+            <Playlists />
           } />
           <Route path="playlist/:playlistId" element={
             <PlaylistDetailsPage

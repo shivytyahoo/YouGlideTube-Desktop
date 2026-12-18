@@ -14,6 +14,7 @@ const RENDERED_KINDS = new Set([
   "releases",
   "courses",
   "posts",
+  "shows",
 ]);
 
 const LAYOUT_OF_TYPE: Record<ChannelItem["type"], ChannelLayout> = {

@@ -7,8 +7,7 @@ import { IconButton } from '../components/ui/IconButton';
 import { Select } from '../components/ui/Select';
 import { VideoGrid } from '../components/video/VideoGrid';
 import { getString } from '../lib/i18n/index';
-import { EXPLORE_DESTINATIONS, exploreDestinationFrom, shelvesWithShorts, useExplore } from '../lib/useExplore';
-import { useSearchParams } from 'react-router-dom';
+import { EXPLORE_DESTINATIONS, shelvesWithShorts, useExplore } from '../lib/useExplore';
 import { useShortsEnabled, videosWithShorts } from '../lib/useShortsContent';
 import { useAiDisclosedIds } from '../lib/useAiFilter';
 import { useInfiniteScroll } from '../lib/useInfiniteScroll';
@@ -24,8 +23,7 @@ type ExploreCategoriesProps = {
 const SHELF_PREVIEW = 8;
 
 export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCategoriesProps) {
-  const [searchParams] = useSearchParams();
-  const explore = useExplore(exploreDestinationFrom(searchParams.get('d')));
+  const explore = useExplore();
   const { page, loading, error, seeAll, region } = explore;
   const shortsEnabled = useShortsEnabled();
   const shelvesRaw = useMemo(() => shelvesWithShorts(page?.shelves ?? [], shortsEnabled), [page, shortsEnabled]);
@@ -42,9 +40,13 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
   );
   const shelves = useMemo(
     () =>
-      aiDisclosed.size === 0
+      (aiDisclosed.size === 0
         ? shelvesRaw
-        : shelvesRaw.map((shelf) => ({ ...shelf, videos: shelf.videos.filter((video) => !aiDisclosed.has(video.id)) })),
+        : shelvesRaw.map((shelf) => ({
+            ...shelf,
+            videos: shelf.videos.filter((video) => !aiDisclosed.has(video.id)),
+          }))
+      ).filter((shelf) => shelf.videos.length > 0),
     [shelvesRaw, aiDisclosed],
   );
   const seeAllVideos = useMemo(
@@ -134,8 +136,21 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
               </IconButton>
               <h2 dir="auto" className="text-xl font-bold tracking-tight text-chrome-neutral-100">{seeAll.title}</h2>
             </div>
+            {seeAll.error && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-chrome-neutral-800 bg-surface-container-low p-4">
+                <p className="text-sm text-chrome-neutral-300">{getString('explore_load_error')}</p>
+                <Button type="button" onClick={explore.retrySeeAll}>
+                  <RotateCcw className="h-4 w-4" />
+                  {getString('retry')}
+                </Button>
+              </div>
+            )}
             {aiPending ? (
               <VideoGrid loading skeletonCount={12} onPlay={onPlay} onAddToQueue={onAddToQueue} />
+            ) : seeAllVideos.length === 0 && !seeAll.loading && !seeAll.error ? (
+              <p className="py-16 text-center text-sm text-chrome-neutral-400">
+                {getString('explore_empty_category')}
+              </p>
             ) : (
               <VideoGrid videos={seeAllVideos} onPlay={onPlay} onAddToQueue={onAddToQueue} />
             )}
@@ -162,6 +177,17 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
             </Button>
           </div>
         ) : (
+          shelves.length === 0 ? (
+            <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-chrome-neutral-800 bg-surface-container-low p-8 text-center">
+              <h2 className="text-base font-medium text-chrome-neutral-200">
+                {getString('explore_empty_category')}
+              </h2>
+              <Button type="button" onClick={explore.refresh}>
+                <RotateCcw className="h-4 w-4" />
+                {getString('retry')}
+              </Button>
+            </div>
+          ) : (
           <div className="flex flex-col gap-10 pb-12">
             {shelves.map((shelf, index) => (
               <section key={`${shelf.title}-${index}`} className="flex flex-col">
@@ -185,6 +211,7 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
               </section>
             ))}
           </div>
+          )
         )}
       </div>
     </main>

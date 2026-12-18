@@ -10,7 +10,8 @@ export type ParsedYoutubeUrl =
   | { kind: "musicAlbum"; browseId: string }
   | { kind: "channel"; channelId: string }
   | { kind: "musicArtist"; channelId: string }
-  | { kind: "resolveChannel"; url: string; music: boolean; query: string };
+  | { kind: "resolveChannel"; url: string; music: boolean; query: string }
+  | { kind: "hashtag"; tag: string };
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const ID_CHARS = /^[A-Za-z0-9_-]+$/;
@@ -109,6 +110,13 @@ export function parseYoutubeUrl(raw: string): ParsedYoutubeUrl | null {
     }
   }
 
+  // /hashtag/<tag> opens a search for the tag, as Android routes it.
+  const hashtag = path.match(/^\/hashtag\/([^/]+)$/)?.[1];
+  if (hashtag) {
+    const tag = safeDecode(hashtag);
+    return tag ? { kind: "hashtag", tag } : null;
+  }
+
   // Handle / custom / user URLs (need backend resolution to a UC id):
   //   /@handle, /c/Name, /user/Name, /Name (legacy vanity, on YouTube itself only)
   if (
@@ -152,6 +160,8 @@ export function routeForYoutubeUrl(parsed: ParsedYoutubeUrl): string | null {
       return channelRoute(parsed.channelId, true);
     case "resolveChannel":
       return null;
+    case "hashtag":
+      return `/search?q=${encodeURIComponent(`#${parsed.tag}`)}`;
   }
 }
 

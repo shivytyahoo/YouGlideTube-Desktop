@@ -41,6 +41,15 @@ pub async fn mark_notification_read(
 }
 
 #[tauri::command]
+pub async fn mark_all_notifications_read(
+    pool: State<'_, sqlx::SqlitePool>,
+) -> Result<(), ErrorResponse> {
+    db::notifications::mark_all_read(&pool)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+#[tauri::command]
 pub async fn delete_notification(
     id: i64,
     pool: State<'_, sqlx::SqlitePool>,

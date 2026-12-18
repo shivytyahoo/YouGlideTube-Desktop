@@ -113,7 +113,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   }, [requested]);
   const query = useSettingsSearchStore((state) => state.query);
   const clearQuery = useSettingsSearchStore((state) => state.clearQuery);
-  const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<{ title: string; parentTitle?: string } | null>(null);
   const debouncedQuery = useDebounce(query, 120);
   const results = useMemo(() => searchSettings(debouncedQuery, SETTINGS_INDEX), [debouncedQuery]);
   const searching = debouncedQuery.trim().length > 0;
@@ -136,12 +136,19 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   const openResult = (entry: SettingEntry) => {
     setActiveTab(entry.category);
     clearQuery();
-    setHighlight(getString(entry.title));
+    setHighlight({
+      title: getString(entry.title),
+      parentTitle: entry.parentTitle ? getString(entry.parentTitle) : undefined,
+    });
   };
 
   useEffect(() => {
     if (!highlight || searching) return;
-    const row = paneRef.current?.querySelector<HTMLElement>(`[data-setting-title="${CSS.escape(highlight)}"]`);
+    // A conditional row behind a parent toggle (or a platform-only row) is
+    // not rendered; highlight its parent instead of nothing.
+    const find = (title: string) =>
+      paneRef.current?.querySelector<HTMLElement>(`[data-setting-title="${CSS.escape(title)}"]`);
+    const row = find(highlight.title) ?? (highlight.parentTitle ? find(highlight.parentTitle) : null);
     row?.scrollIntoView({ block: 'center' });
     row?.classList.add('setting-row-highlight');
     const timer = window.setTimeout(() => {

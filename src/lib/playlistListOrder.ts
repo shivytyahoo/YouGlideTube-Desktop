@@ -85,3 +85,35 @@ export function sortStoredPlaylists(
     }
   }
 }
+
+/** One row of the merged server+local Playlists list. */
+export interface PlaylistListEntry<T> {
+  id: string;
+  name: string;
+  /** Sort key for newest/oldest; server rows keep their server order. */
+  timestamp: number;
+  value: T;
+}
+
+/** A sorted copy of merged entries, under the same orders as stored playlists. */
+export function sortPlaylistEntries<T>(
+  entries: PlaylistListEntry<T>[],
+  order: PlaylistListOrder,
+  customOrder: string[],
+): PlaylistListEntry<T>[] {
+  const sorted = [...entries];
+  switch (order) {
+    case "newest":
+      return sorted.sort((a, b) => b.timestamp - a.timestamp);
+    case "oldest":
+      return sorted.sort((a, b) => a.timestamp - b.timestamp);
+    case "name":
+      return sorted.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    case "custom": {
+      const place = new Map(customOrder.map((id, index) => [id, index]));
+      return sorted.sort(
+        (a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1) || b.timestamp - a.timestamp,
+      );
+    }
+  }
+}

@@ -5,7 +5,6 @@ import { Select } from '../../ui/Select';
 import { useBoolPref, usePreference } from '../../../lib/usePreference';
 import { getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { useUpdaterStore } from '../../../store/useUpdaterStore';
 
 // Android's Notification Preferences page (NotificationSettingsScreen.kt): the
@@ -28,14 +27,14 @@ export function NotificationsTab() {
   return (
     <div className="space-y-6 pb-8">
       <SettingsGroup title={getString('settings_group_notif_schedule')}>
-        <SettingItem title={getString('settings_notifications_enabled')} description={getString('settings_notifications_enabled_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.NOTIFICATIONS_ENABLED)}>
-          <ToggleSwitch checked={notificationsEnabled} onChange={setNotificationsEnabled} disabled={isSettingDisabledUntilWired(SETTINGS.NOTIFICATIONS_ENABLED)} />
+        <SettingItem title={getString('settings_notifications_enabled')} description={getString('settings_notifications_enabled_desc')}>
+          <ToggleSwitch checked={notificationsEnabled} onChange={setNotificationsEnabled} />
         </SettingItem>
-        <SettingItem title={getString('settings_notification_interval')} description={getString('settings_notification_interval_desc')} disabled={!notificationsEnabled || !notifNewVideos || isSettingDisabledUntilWired(SETTINGS.NOTIFICATION_CHECK_INTERVAL)}>
+        <SettingItem title={getString('settings_notification_interval')} description={getString('settings_notification_interval_desc')} disabled={!notificationsEnabled || !notifNewVideos}>
           <Select
             value={notificationInterval}
             onChange={setNotificationInterval}
-            disabled={!notificationsEnabled || !notifNewVideos || isSettingDisabledUntilWired(SETTINGS.NOTIFICATION_CHECK_INTERVAL)}
+            disabled={!notificationsEnabled || !notifNewVideos}
             options={[
               { value: '15', label: getString('settings_notification_interval_15m') },
               { value: '30', label: getString('settings_notification_interval_30m') },

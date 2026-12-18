@@ -13,6 +13,8 @@ import { watchVideoIdFromPath } from '../../lib/watchRouteSync';
 import { upgradeAvatarUrl } from '../../lib/thumbnails';
 import { useProxiedImageUrl } from '../../lib/useProxiedImageUrl';
 import { getString } from '../../lib/i18n/index';
+import { useAppSettingsStore } from '../../store/useAppSettingsStore';
+import { SETTINGS } from '../../lib/settings/schema';
 import { TabRailItem } from '../ui/TabRailItem';
 import { SidebarNavIcon } from '../ui/SidebarNavIcon';
 import { ShortsIcon } from '../ui/ShortsIcon';
@@ -83,7 +85,9 @@ function TabRow({ tab, collapsed, onNavigate, onOpenMenu }: {
       onSelect={() => {
         // Re-tapping the tab already open reloads it with fresh content;
         // switching to another tab still just switches.
-        if (active) requestPageRefresh();
+        const homeReselectOff = currentEntry(tab).pathname === '/'
+          && useAppSettingsStore.getState().values[SETTINGS.REFRESH_HOME_ON_RESELECT] === 'false';
+        if (active && !homeReselectOff) requestPageRefresh();
         else switchToTab(tab.id);
         onNavigate?.();
       }}

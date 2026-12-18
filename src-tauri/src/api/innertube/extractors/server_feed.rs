@@ -1191,8 +1191,7 @@ impl InnertubeClient {
         }
     }
 
-    /// Renames a playlist on the account. The account API renames only;
-    /// the description stays as the account has it, as Android does.
+    /// Renames a playlist on the account.
     pub async fn rename_playlist(&self, playlist_id: &str, name: &str) -> AppResult<()> {
         self.require_signed_in()?;
         let name = name.trim();
@@ -1202,6 +1201,24 @@ impl InnertubeClient {
         self.edit_playlist(
             playlist_id,
             vec![json!({ "action": "ACTION_SET_PLAYLIST_NAME", "playlistName": name })],
+        )
+        .await
+    }
+
+    /// Sets a playlist's description on the account, the same edit shape
+    /// as the rename.
+    pub async fn set_playlist_description(
+        &self,
+        playlist_id: &str,
+        description: &str,
+    ) -> AppResult<()> {
+        self.require_signed_in()?;
+        self.edit_playlist(
+            playlist_id,
+            vec![json!({
+                "action": "ACTION_SET_PLAYLIST_DESCRIPTION",
+                "playlistDescription": description,
+            })],
         )
         .await
     }

@@ -330,7 +330,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onPlay, onAddToQueue }
             </LibraryShelf>
           )}
 
-          {!hidden.has("MUSIC_PLAYLISTS") && (
+          {!hidden.has("MUSIC_PLAYLISTS") &&
+            !(serverMusicLibrary.status === "signed-out" && musicPlaylists.length === 0) && (
             <LibraryShelf
               showPreview={libraryPreviews}
               title={getString("library_music_playlists_label")}

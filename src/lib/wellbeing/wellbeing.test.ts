@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bedtimeState, nextBedtimeAt, sleepWindowMs } from "./bedtime";
+import { bedtimeState, isInSleepWindow, nextBedtimeAt, sleepWindowMs } from "./bedtime";
 import { BreakClock } from "./breakClock";
 import { weekIsEstimated, weekTotals } from "./useWatchTimeWeek";
 
@@ -70,6 +70,26 @@ describe("sleepWindowMs", () => {
     expect(sleepWindowMs("23:00", "07:00")).toBe(8 * 60 * MINUTE);
     expect(sleepWindowMs("01:00", "07:30")).toBe(6.5 * 60 * MINUTE);
     expect(sleepWindowMs("bad", "07:00")).toBeNull();
+  });
+});
+
+describe("isInSleepWindow", () => {
+  const at = (hour: number, minute = 0) => new Date(2026, 8, 14, hour, minute).getTime();
+
+  it("wraps past midnight and ends at the wake time", () => {
+    expect(isInSleepWindow("23:00", "07:00", at(22, 59))).toBe(false);
+    expect(isInSleepWindow("23:00", "07:00", at(23))).toBe(true);
+    expect(isInSleepWindow("23:00", "07:00", at(3))).toBe(true);
+    expect(isInSleepWindow("23:00", "07:00", at(6, 59))).toBe(true);
+    expect(isInSleepWindow("23:00", "07:00", at(7))).toBe(false);
+    expect(isInSleepWindow("23:00", "07:00", at(12))).toBe(false);
+  });
+
+  it("handles a same-day window and an empty one", () => {
+    expect(isInSleepWindow("13:00", "14:00", at(13, 30))).toBe(true);
+    expect(isInSleepWindow("13:00", "14:00", at(14))).toBe(false);
+    expect(isInSleepWindow("23:00", "23:00", at(23))).toBe(false);
+    expect(isInSleepWindow("bad", "07:00", at(3))).toBe(false);
   });
 });
 

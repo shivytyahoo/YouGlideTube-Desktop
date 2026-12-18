@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Loader2, MessageSquareText, RotateCcw } from "lucide-react";
 
 import { getString } from "../../lib/i18n/index";
@@ -14,11 +15,21 @@ interface SubscriptionPostsFeedProps {
   channels: SubscribedChannel[];
   /** The subscription feed, which puts the most active channels first. */
   feed: VideoSummary[];
+  /** Bumped by the page's Refresh button while posts are shown. */
+  refreshNonce?: number;
 }
 
 /** Recent posts from followed channels, most active channels first, read eight channels at a time. */
-export function SubscriptionPostsFeed({ channels, feed }: SubscriptionPostsFeedProps) {
+export function SubscriptionPostsFeed({ channels, feed, refreshNonce = 0 }: SubscriptionPostsFeedProps) {
   const posts = useSubscriptionPosts({ channels, feed, enabled: true });
+  const seenNonce = useRef(refreshNonce);
+  useEffect(() => {
+    if (refreshNonce === seenNonce.current) return;
+    seenNonce.current = refreshNonce;
+    posts.refresh();
+    // Only the nonce bump refreshes; posts.refresh identity is not a trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce]);
   const sentinelRef = useInfiniteScroll({
     hasNextPage: posts.hasMore && !posts.error,
     isLoading: posts.loading || posts.loadingMore,

@@ -171,6 +171,14 @@ pub async fn mark_read(pool: &SqlitePool, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+pub async fn mark_all_read(pool: &SqlitePool) -> AppResult<()> {
+    sqlx::query("UPDATE notifications SET is_read = 1 WHERE is_read = 0")
+        .execute(pool)
+        .await
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 pub async fn delete_notification(pool: &SqlitePool, id: i64) -> AppResult<()> {
     sqlx::query("DELETE FROM notifications WHERE id = ?")
         .bind(id)

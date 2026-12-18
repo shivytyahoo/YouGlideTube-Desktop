@@ -193,5 +193,7 @@ export function linkLabel(parsed: ParsedYoutubeUrl): string {
     case "channel":
     case "resolveChannel":
       return getString("search_link_open_channel");
+    case "hashtag":
+      return getString("search_link_open_hashtag");
   }
 }

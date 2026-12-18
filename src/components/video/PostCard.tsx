@@ -11,6 +11,7 @@ import { shareLink } from "../../lib/clipboard";
 import { useUiStore } from "../../store/useUiStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { CommentsSection } from "../watch/CommentsSection";
+import { useNavigate } from "react-router-dom";
 import { LinkedText } from "../watch/LinkedText";
 import { PostAttachment } from "./PostAttachment";
 import type { PostSummary } from "../../types/video";
@@ -22,6 +23,7 @@ interface PostCardProps {
 }
 
 export function PostCard({ post }: PostCardProps) {
+  const navigate = useNavigate();
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
   // A notification tap asked for a comment on this post: open its comments
@@ -90,7 +92,12 @@ export function PostCard({ post }: PostCardProps) {
       >
         <div className="mb-3 flex items-start justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-chrome-zinc-800 bg-chrome-zinc-800">
+            <button
+              type="button"
+              disabled={!post.authorChannelId}
+              onClick={() => post.authorChannelId && navigate(`/channel/${post.authorChannelId}`)}
+              className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-chrome-zinc-800 bg-chrome-zinc-800 disabled:cursor-default"
+            >
               {avatarUrl ? (
                 <img src={avatarUrl} alt={post.authorName} className="h-full w-full object-cover" />
               ) : (
@@ -98,9 +105,17 @@ export function PostCard({ post }: PostCardProps) {
                   {(post.authorName || "?").charAt(0)}
                 </div>
               )}
-            </div>
+            </button>
             <div className="flex min-w-0 items-center gap-1.5">
-              <span dir="auto" className="truncate text-sm font-bold text-chrome-zinc-100">{post.authorName}</span>
+              <button
+                type="button"
+                dir="auto"
+                disabled={!post.authorChannelId}
+                onClick={() => post.authorChannelId && navigate(`/channel/${post.authorChannelId}`)}
+                className="truncate text-sm font-bold text-chrome-zinc-100 transition-colors hover:text-chrome-white disabled:cursor-default"
+              >
+                {post.authorName}
+              </button>
               {post.publishedTimeText && (
                 <span className="shrink-0 text-xs text-chrome-zinc-500">{post.publishedTimeText}</span>
               )}
@@ -112,6 +127,7 @@ export function PostCard({ post }: PostCardProps) {
           {post.textContent && (
             <LinkedText
               text={post.textContent}
+              rich={post.textRich}
               className="mb-3 block select-text whitespace-pre-wrap text-sm font-medium leading-relaxed text-chrome-zinc-100"
             />
           )}

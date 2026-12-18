@@ -68,3 +68,46 @@ export const SOURCE_SWITCH_TIMEOUT_MS = 30_000;
 export function hasSourceSwitchTimedOut(startedAt: number, now: number, readyState: number): boolean {
   return readyState < HAVE_METADATA && now - startedAt >= SOURCE_SWITCH_TIMEOUT_MS;
 }
+
+/** Seconds of media buffered ahead of `currentTime` in the range holding it. */
+export function bufferedAheadSeconds(
+  ranges: { length: number; start: (index: number) => number; end: (index: number) => number },
+  currentTime: number,
+): number {
+  for (let index = 0; index < ranges.length; index += 1) {
+    if (ranges.start(index) <= currentTime && currentTime <= ranges.end(index) + 0.25) {
+      return Math.max(0, ranges.end(index) - currentTime);
+    }
+  }
+  return 0;
+}
+
+/**
+ * Longest a rebuffer hold may keep a starved element paused. Past this the
+ * hold releases and lets the element try: a connection that cannot rebuild
+ * the cushion in this long is a recovery problem, not a cushion problem,
+ * and the stall watchdog owns it from there.
+ */
+export const MAX_REBUFFER_HOLD_MS = 15_000;
+
+/**
+ * Whether a rebuffer hold releases: the cushion the settings asked for has
+ * rebuilt, or everything left is already buffered (a short tail can never
+ * reach the cushion), or the hold has run its maximum.
+ */
+export function shouldReleaseRebufferHold(input: {
+  bufferedAhead: number;
+  rebufferSeconds: number;
+  heldMs: number;
+  remainingSeconds: number | null;
+}): boolean {
+  if (input.bufferedAhead >= input.rebufferSeconds) return true;
+  if (
+    input.remainingSeconds !== null &&
+    Number.isFinite(input.remainingSeconds) &&
+    input.remainingSeconds <= input.bufferedAhead + 0.5
+  ) {
+    return true;
+  }
+  return input.heldMs >= MAX_REBUFFER_HOLD_MS;
+}

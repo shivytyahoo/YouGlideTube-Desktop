@@ -8,8 +8,8 @@ const tab = (kind: string, params?: string): ChannelTab => ({ kind, title: kind,
 
 describe("channel page", () => {
   it("shows only tabs it can render and load", () => {
-    const tabs = [tab("home"), tab("videos", "V"), tab("store", "S"), tab("posts"), tab("unknown", "U")];
-    expect(visibleTabs(tabs).map((t) => t.kind)).toEqual(["home", "videos"]);
+    const tabs = [tab("home"), tab("videos", "V"), tab("store", "S"), tab("posts"), tab("shows", "SH"), tab("unknown", "U")];
+    expect(visibleTabs(tabs).map((t) => t.kind)).toEqual(["home", "videos", "shows"]);
   });
 
   it("lays a shelf out by most of its items", () => {

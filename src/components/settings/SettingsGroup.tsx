@@ -9,7 +9,7 @@ export function SettingsGroup({ title, children }: SettingsGroupProps) {
   return (
     <div className="space-y-2">
       {title && (
-        <h3 className="text-sm font-semibold text-primary px-1">
+        <h3 data-setting-title={title} className="text-sm font-semibold text-primary px-1">
           {title}
         </h3>
       )}

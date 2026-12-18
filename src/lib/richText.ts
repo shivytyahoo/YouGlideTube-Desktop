@@ -11,6 +11,7 @@ export interface RichSegment {
 const URL_PATTERN = /()(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'”’])/g;
 const TIMESTAMP_PATTERN = /(^|[^\d:])((?:\d{1,2}:)?\d{1,2}:\d{2})(?![\d:])/g;
 const HASHTAG_PATTERN = /(^|[^\p{L}\p{N}_&#/])(#[\p{L}\p{N}_]*\p{L}[\p{L}\p{N}_]*)/gu;
+const MENTION_PATTERN = /(^|[^\p{L}\p{N}_@./])(@[\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu;
 
 function toSeconds(stamp: string): number {
   return stamp.split(":").reduce((total, part) => total * 60 + Number(part), 0);
@@ -38,6 +39,12 @@ export function linkifyPlain(text: string): RichText {
   add(URL_PATTERN, (url) => ({ kind: "url", url }));
   add(TIMESTAMP_PATTERN, (stamp) => ({ kind: "timestamp", seconds: toSeconds(stamp) }));
   add(HASHTAG_PATTERN, (tag) => ({ kind: "hashtag", tag }));
+  // A mention opens the channel by its handle, resolved like a pasted
+  // youtube.com/@handle link; the URL target carries it through that path.
+  add(MENTION_PATTERN, (handle) => ({
+    kind: "url",
+    url: `https://www.youtube.com/${handle}`,
+  }));
   spans.sort((a, b) => a.start - b.start);
   return { text, spans, emojis: [] };
 }
@@ -59,6 +66,18 @@ export function withPlainHashtags(rich: RichText): RichText {
   }
   const free = (start: number, end: number) => taken.every(([from, to]) => end <= from || start >= to);
   const added: RichText["spans"] = [];
+  for (const match of rich.text.matchAll(MENTION_PATTERN)) {
+    const found = match[2] ?? "";
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+    const end = start + found.length;
+    if (!found || !free(start, end)) continue;
+    taken.push([start, end]);
+    added.push({
+      start,
+      length: found.length,
+      target: { kind: "url", url: `https://www.youtube.com/${found}` },
+    });
+  }
   for (const match of rich.text.matchAll(HASHTAG_PATTERN)) {
     const found = match[2] ?? "";
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);

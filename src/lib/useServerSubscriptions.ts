@@ -188,8 +188,20 @@ export function useServerSubscriptions() {
     // The active account changed (switch, sign-out to another account, or
     // removal): the feed belongs to the new account now, so reload it
     // instead of showing the old account's videos.
-    listen(GOOGLE_ACCOUNT_SWITCHED_EVENT, () => {
+    listen<unknown>(GOOGLE_ACCOUNT_SWITCHED_EVENT, (event) => {
       if (!active) return;
+      // A null payload is sign-out to guest, not a switch to another account.
+      if (!event.payload) {
+        setStatus("signed-out");
+        setVideos([]);
+        setShorts([]);
+        setFeedChannels([]);
+        setGuideChannels([]);
+        setContinuation(null);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       setStatus("signed-in");
       void loadGuide();
       void loadPage(null, false);

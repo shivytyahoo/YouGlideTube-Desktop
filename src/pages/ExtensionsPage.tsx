@@ -19,7 +19,6 @@ import { SETTINGS } from "../lib/settings/schema";
 import { copyText } from "../lib/clipboard";
 import { confirmAction } from "../lib/dialogs";
 import { getString } from "../lib/i18n/index";
-import { isSettingDisabledUntilWired } from "../lib/settings/values";
 import { useBoolPref } from "../lib/usePreference";
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -58,7 +57,6 @@ export const ExtensionsPage: React.FC = () => {
     sbUserId,
     setSbUserId,
   } = useSettingsStore();
-  const submissionsDisabled = isSettingDisabledUntilWired(SETTINGS.SB_SUBMIT_ENABLED);
   const { stats: categoryStats } = useSponsorBlockCategoryStats(segmentsSkipped);
 
   const [localServerUrl, setLocalServerUrl] = useState(serverUrl);
@@ -96,7 +94,6 @@ export const ExtensionsPage: React.FC = () => {
   };
 
   const handleGenerateUserId = () => {
-    if (submissionsDisabled) return;
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const generated = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
     setLocalUserId(generated);
@@ -185,7 +182,7 @@ export const ExtensionsPage: React.FC = () => {
           <div className="overflow-hidden rounded-2xl border border-chrome-neutral-800 bg-surface-container-low">
             <div className="space-y-2 px-5 py-4">
               <div>
-                <div className="text-sm font-medium text-chrome-neutral-200">{getString('extensions_api_server')}</div>
+                <div data-setting-title={getString('extensions_api_server')} className="text-sm font-medium text-chrome-neutral-200">{getString('extensions_api_server')}</div>
                 <p className="mt-0.5 text-xs text-chrome-neutral-400">
                   {getString('extensions_api_server_description')}
                 </p>
@@ -209,20 +206,18 @@ export const ExtensionsPage: React.FC = () => {
               <SettingItem
                 title={getString('extensions_submit_segments')}
                 description={getString('extensions_submit_segments_description')}
-                disabled={submissionsDisabled}
               >
                 <ToggleSwitch
                   checked={sbSubmitEnabled}
                   onChange={setSbSubmitEnabled}
-                  disabled={submissionsDisabled}
                 />
               </SettingItem>
             </div>
 
-            {sbSubmitEnabled && !submissionsDisabled && (
+            {sbSubmitEnabled && (
               <div className="space-y-3 border-t border-chrome-neutral-800/50 px-5 py-4">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="text-sm font-medium text-chrome-neutral-200">{getString('extensions_submission_id')}</div>
+                  <div data-setting-title={getString('extensions_submission_id')} className="text-sm font-medium text-chrome-neutral-200">{getString('extensions_submission_id')}</div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"

@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackendApiError } from "./api/errors";
-import { useVideoComments } from "./useVideoComments";
+import { clearVideoCommentsCache, useVideoComments } from "./useVideoComments";
 import type { CommentsResponse } from "../types/video";
 
 const getComments = vi.fn();
@@ -62,6 +62,7 @@ async function renderHarness() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearVideoCommentsCache();
   getComments.mockResolvedValue(page({ createCommentParams: "Ehk123" }));
   getPostComments.mockResolvedValue(page());
   createComment.mockResolvedValue(true);

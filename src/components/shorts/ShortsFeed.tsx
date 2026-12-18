@@ -1,5 +1,5 @@
 import { getString } from "../../lib/i18n/index";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import { useShortsFeed, type ShortsQueueEnd } from "../../lib/useShortsFeed";
@@ -55,7 +55,7 @@ export function ShortsFeed() {
     : queueSource
       ? "feed"
       : queueEnd;
-  const { items, loading, loadingMore, error, loadMore, moreLikeThis, retry } = useShortsFeed(
+  const { items, loading, loadingMore, error, loadMore, moreLikeThis, trimHead, retry } = useShortsFeed(
     videoId,
     initialShort,
     initialQueue,
@@ -94,7 +94,16 @@ export function ShortsFeed() {
   }, []);
 
   const markUnavailable = useCallback((id: string) => {
-    setUnavailableIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+    setUnavailableIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev).add(id);
+      while (next.size > 100) {
+        const oldest = next.values().next().value;
+        if (oldest === undefined) break;
+        next.delete(oldest);
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -126,6 +135,25 @@ export function ShortsFeed() {
   useEffect(() => {
     setPanelState("none");
   }, [activeIndex]);
+
+  // Bound the queue: once the viewer is well past the head, drop the slides
+  // behind activeIndex-30 so DOM sections and items cannot grow forever.
+  // The scroll offset is restored before paint, on the trimmed list.
+  const pendingTrimRef = useRef(false);
+  useEffect(() => {
+    if (activeIndex <= 40) return;
+    const remove = activeIndex - 30;
+    pendingTrimRef.current = true;
+    trimHead(remove);
+    setActiveIndex((index) => index - remove);
+  }, [activeIndex, trimHead]);
+  useLayoutEffect(() => {
+    slideRefs.current.length = items.length;
+    if (!pendingTrimRef.current) return;
+    pendingTrimRef.current = false;
+    const root = containerRef.current;
+    if (root) root.scrollTop = activeIndex * root.clientHeight;
+  }, [items, activeIndex]);
 
   // A reel counts as seen once it stays on screen; buffered ones never do.
   const activeShort = items[activeIndex];
@@ -201,6 +229,8 @@ export function ShortsFeed() {
     scrollToIndex(current + 1);
   }, [loadMore, scrollToIndex]);
 
+  const panelStateRef = useRef(panelState);
+  panelStateRef.current = panelState;
   useEffect(
     () =>
       listenForShortsKeys((action, event) => {
@@ -212,7 +242,7 @@ export function ShortsFeed() {
         if (action.offset > 0) advanceToNext();
         else scrollToIndex(feedStateRef.current.activeIndex - 1);
         return true;
-      }),
+      }, { ignorePageKeys: () => panelStateRef.current !== "none" }),
     [advanceToNext, scrollToIndex],
   );
 

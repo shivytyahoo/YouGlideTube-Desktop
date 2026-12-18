@@ -6,7 +6,6 @@ import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { useBoolPref, usePreference } from '../../../lib/usePreference';
 import { APP_LOCALE, getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { audioLanguageOptions } from '../../../lib/audioLanguages';
 import { deviceSupportsCodec, isCodecFailingOnDevice, type VideoCodecFamily } from '../../../lib/codecHealth';
 import { useCodecHealthStore } from '../../../store/useCodecHealthStore';
@@ -129,7 +128,7 @@ export function QualityTab() {
         <SettingItem title={getString('settings_shorts_resolution')} description={getString('settings_shorts_resolution_desc')}>
           <Select value={shortsQuality} onChange={setShortsQuality} options={QUALITY_OPTIONS} />
         </SettingItem>
-        <SettingItem title={getString('settings_grouped_quality_selector')} description={getString('settings_grouped_quality_selector_desc')}>
+        <SettingItem title={getString('settings_shorts_grouped_quality_selector')} description={getString('settings_grouped_quality_selector_desc')}>
           <ToggleSwitch checked={groupedQuality} onChange={setGroupedQuality} />
         </SettingItem>
       </SettingsGroup>
@@ -159,8 +158,8 @@ export function QualityTab() {
       </SettingsGroup>
 
       <SettingsGroup title={getString('settings_group_audio')}>
-        <SettingItem title={getString('settings_audio_track_language')} description={getString('settings_audio_track_language_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.PREFERRED_AUDIO_LANGUAGE)}>
-          <Select value={audioLang} onChange={setAudioLang} options={languageOptions} disabled={isSettingDisabledUntilWired(SETTINGS.PREFERRED_AUDIO_LANGUAGE)} />
+        <SettingItem title={getString('settings_audio_track_language')} description={getString('settings_audio_track_language_desc')}>
+          <Select value={audioLang} onChange={setAudioLang} options={languageOptions} />
         </SettingItem>
       </SettingsGroup>
     </div>

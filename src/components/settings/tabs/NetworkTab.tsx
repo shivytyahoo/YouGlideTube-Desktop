@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SettingsGroup } from '../SettingsGroup';
 import { CacheGroup } from './CacheGroup';
 import { SettingItem } from '../SettingItem';
@@ -8,7 +8,6 @@ import { TextInput } from '../../ui/TextInput';
 import { useBoolPref, usePreference, useNumberPref } from '../../../lib/usePreference';
 import { getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 
 export function NetworkTab() {
   const [bufferProfile, setBufferProfile] = usePreference(SETTINGS.BUFFER_PROFILE, 'STABLE');
@@ -28,6 +27,27 @@ export function NetworkTab() {
   const [proxyPass, setProxyPass] = usePreference(SETTINGS.PROXY_PASSWORD, '');
   const [localPort, setLocalPort] = useState(proxyPort);
   const [localHost, setLocalHost] = useState(proxyHost);
+  // The stored values arrive after mount (and can change on restore), so the
+  // fields follow them instead of keeping the first render's seed and
+  // overwriting the real host/port on blur.
+  useEffect(() => { setLocalHost(proxyHost); }, [proxyHost]);
+  useEffect(() => { setLocalPort(proxyPort); }, [proxyPort]);
+
+  // What the player actually uses for the chosen profile, mirroring its
+  // normalization, so a preset never hides its numbers and Long read-ahead
+  // never silently overrides the maximum.
+  const bufferProfiles: Record<string, { minMs: number; maxMs: number; startupMs: number; rebufferMs: number }> = {
+    AGGRESSIVE: { minMs: 5000, maxMs: 30000, startupMs: 500, rebufferMs: 2500 },
+    STABLE: { minMs: 30000, maxMs: 50000, startupMs: 2500, rebufferMs: 5000 },
+    DATASAVER: { minMs: 12000, maxMs: 25000, startupMs: 1500, rebufferMs: 5000 },
+    CUSTOM: { minMs: minBuffer, maxMs: maxBuffer, startupMs: playbackBuffer, rebufferMs: rebufferBuffer },
+  };
+  const chosenBuffer = bufferProfiles[bufferProfile] ?? bufferProfiles.STABLE!;
+  const effectiveMinMs = Math.min(120000, Math.max(5000, chosenBuffer.minMs));
+  const effectiveMaxMs = Math.min(120000, Math.max(25000, Math.max(longReadAhead ? 120000 : chosenBuffer.maxMs, effectiveMinMs)));
+  const effectiveStartupMs = Math.min(5000, Math.max(500, chosenBuffer.startupMs));
+  const effectiveRebufferMs = Math.min(10000, Math.max(2500, chosenBuffer.rebufferMs));
+  const ms = (value: number) => value.toLocaleString('en-US');
 
   return (
     <div className="space-y-6 pb-8">
@@ -38,6 +58,13 @@ export function NetworkTab() {
             { value: 'DATASAVER', label: getString('settings_buffer_data_saver') }, { value: 'CUSTOM', label: getString('settings_option_custom') },
           ]} />
         </SettingItem>
+        <SettingItem
+          title={getString('settings_buffer_effective')}
+          description={
+            getString('settings_buffer_effective_desc', ms(effectiveMinMs), ms(effectiveMaxMs), ms(effectiveStartupMs), ms(effectiveRebufferMs))
+            + (longReadAhead ? ` ${getString('settings_buffer_long_read_ahead_note')}` : '')
+          }
+        />
         <SettingItem title={getString('settings_disk_read_ahead')} description={getString('settings_disk_read_ahead_desc')}>
           <ToggleSwitch checked={diskReadAhead} onChange={setDiskReadAhead} />
         </SettingItem>
@@ -87,27 +114,27 @@ export function NetworkTab() {
       </SettingsGroup>
 
       <SettingsGroup title={getString('settings_group_proxy')}>
-        <SettingItem title={getString('settings_enable_proxy')} description={getString('settings_enable_proxy_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_ENABLED)}>
-          <ToggleSwitch checked={proxyEnabled} onChange={setProxyEnabled} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_ENABLED)} />
+        <SettingItem title={getString('settings_enable_proxy')} description={getString('settings_enable_proxy_desc')}>
+          <ToggleSwitch checked={proxyEnabled} onChange={setProxyEnabled} />
         </SettingItem>
         {proxyEnabled && (
           <>
-            <SettingItem title={getString('settings_proxy_protocol')} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_TYPE)}>
-              <Select value={proxyType} onChange={setProxyType} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_TYPE)} options={[
+            <SettingItem title={getString('settings_proxy_protocol')}>
+              <Select value={proxyType} onChange={setProxyType} options={[
                 { value: 'http', label: 'HTTP' }, { value: 'socks5', label: 'SOCKS5' }, { value: 'socks4', label: 'SOCKS4' },
               ]} />
             </SettingItem>
-            <SettingItem title={getString('settings_proxy_host')} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_HOST)}>
-              <TextInput value={localHost} onChange={setLocalHost} onBlur={() => setProxyHost(localHost)} placeholder="127.0.0.1" className="w-48" disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_HOST)} />
+            <SettingItem title={getString('settings_proxy_host')}>
+              <TextInput value={localHost} onChange={setLocalHost} onBlur={() => setProxyHost(localHost)} placeholder="127.0.0.1" className="w-48" />
             </SettingItem>
-            <SettingItem title={getString('settings_proxy_port')} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_PORT)}>
-              <TextInput value={localPort} onChange={setLocalPort} onBlur={() => setProxyPort(localPort)} placeholder="8080" className="w-24" disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_PORT)} />
+            <SettingItem title={getString('settings_proxy_port')}>
+              <TextInput value={localPort} onChange={setLocalPort} onBlur={() => setProxyPort(localPort)} placeholder="8080" className="w-24" />
             </SettingItem>
-            <SettingItem title={getString('settings_proxy_username')} description={getString('settings_proxy_username_desc')} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_USERNAME)}>
-              <TextInput value={proxyUser} onChange={setProxyUser} placeholder={getString('settings_proxy_username')} className="w-48" disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_USERNAME)} />
+            <SettingItem title={getString('settings_proxy_username')} description={getString('settings_proxy_username_desc')}>
+              <TextInput value={proxyUser} onChange={setProxyUser} placeholder={getString('settings_proxy_username')} className="w-48" />
             </SettingItem>
-            <SettingItem title={getString('settings_proxy_password')} disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_PASSWORD)}>
-              <TextInput value={proxyPass} onChange={setProxyPass} placeholder={getString('settings_proxy_password')} type="password" className="w-48" disabled={isSettingDisabledUntilWired(SETTINGS.PROXY_PASSWORD)} />
+            <SettingItem title={getString('settings_proxy_password')}>
+              <TextInput value={proxyPass} onChange={setProxyPass} placeholder={getString('settings_proxy_password')} type="password" className="w-48" />
             </SettingItem>
           </>
         )}

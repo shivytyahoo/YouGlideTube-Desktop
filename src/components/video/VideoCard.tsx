@@ -332,9 +332,17 @@ function VideoCardComponent({
 
   const originalTitle = useOriginalTitle(isChannel || isLocalFile || overriddenTitle ? null : video.id, cardRef);
   const displayTitle = overriddenTitle || originalTitle || video.title;
+  const thumbnailQualitySetting = useAppSettingsStore((state) => state.values[SETTINGS.THUMBNAIL_QUALITY]);
   const thumbnailCandidates = useMemo(
-    () => resolveYoutubeThumbnailCandidates(video.id, overriddenThumbnail || video.thumbnailUrl, highResThumbnail),
-    [highResThumbnail, overriddenThumbnail, video.id, video.thumbnailUrl],
+    () => resolveYoutubeThumbnailCandidates(
+      video.id,
+      overriddenThumbnail || video.thumbnailUrl,
+      highResThumbnail,
+      thumbnailQualitySetting === "high" || thumbnailQualitySetting === "standard"
+        ? thumbnailQualitySetting
+        : "auto",
+    ),
+    [highResThumbnail, overriddenThumbnail, thumbnailQualitySetting, video.id, video.thumbnailUrl],
   );
   const { src: displayThumbnail, onError: handleThumbnailError } = useImageFallback(thumbnailCandidates);
 

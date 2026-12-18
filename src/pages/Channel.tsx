@@ -63,6 +63,32 @@ function TabSkeleton({ layout, onPlay }: { layout: ChannelLayout; onPlay: (video
   }
 }
 
+/** Search results keep every kind they carry, each in its own layout. */
+function MixedItems({
+  items,
+  onPlay,
+  onAddToQueue,
+}: {
+  items: ChannelItem[];
+  onPlay: (video: VideoSummary) => void;
+  onAddToQueue: (video: VideoSummary) => void;
+}) {
+  const videos = itemsOfLayout<VideoItemSummary>(items, "videos");
+  const shorts = itemsOfLayout<ShortVideoSummary>(items, "shorts");
+  const playlists = itemsOfLayout<PlaylistSummary>(items, "playlists");
+  const posts = itemsOfLayout<PostSummary>(items, "posts");
+  return (
+    <div className="space-y-10">
+      {videos.length > 0 && (
+        <VideoGrid videos={videos} onPlay={onPlay} onAddToQueue={onAddToQueue} hideChannelAvatar={true} />
+      )}
+      {shorts.length > 0 && <ChannelShortsGrid shorts={shorts} />}
+      {playlists.length > 0 && <ChannelPlaylistsGrid playlists={playlists} />}
+      {posts.length > 0 && <ChannelPostsFeed posts={posts} />}
+    </div>
+  );
+}
+
 function TabItems({
   layout,
   items,
@@ -76,7 +102,6 @@ function TabItems({
   onAddToQueue: (video: VideoSummary) => void;
   shortsQueue?: {
     channelId: string;
-    sortIndex: number;
     tabParams: string | null;
     pageToken: string | null;
   } | null;
@@ -203,17 +228,8 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
   // in the channel's sort bar) and the page token to continue from.
   const shortsQueue = useMemo(() => {
     if (layout !== "shorts" || !channelId) return null;
-    let sortIndex = 0;
-    for (const group of feed.feed?.filters ?? []) {
-      const selected = group.options.findIndex((option) => option.selected);
-      if (selected >= 0) {
-        sortIndex = selected;
-        break;
-      }
-    }
     return {
       channelId,
-      sortIndex,
       tabParams: request?.params ?? null,
       pageToken: feed.feed?.nextPageToken ?? null,
     };
@@ -326,10 +342,13 @@ export const Channel: React.FC<ChannelProps> = ({ onPlay, onAddToQueue }) => {
             onPlay={onPlay}
             onAddToQueue={onAddToQueue}
           />
-        ) : items.length === 0 ? (
+        ) : items.length === 0 ||
+          (!activeSearch && itemsOfLayout(items, layout).length === 0) ? (
           <EmptyState>
             {activeSearch ? getString("channel_search_empty", activeSearch) : getString("channel_tab_empty")}
           </EmptyState>
+        ) : activeSearch ? (
+          <MixedItems items={items} onPlay={onPlay} onAddToQueue={onAddToQueue} />
         ) : (
           <TabItems layout={layout} items={items} onPlay={onPlay} onAddToQueue={onAddToQueue} shortsQueue={shortsQueue} />
         )}

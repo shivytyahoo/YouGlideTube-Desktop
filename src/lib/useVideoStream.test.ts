@@ -3,9 +3,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SETTINGS } from "./settings/schema";
 import {
-  PLAYBACK_METHOD_VALUES,
-  orderSourceModesByMethod,
   orderSourceModesForStream,
+  preservedQualityId,
   useVideoStream,
 } from "./useVideoStream";
 import { usePlayerStore } from "../store/usePlayerStore";
@@ -422,13 +421,6 @@ describe("playback method preference", () => {
     return { state, root };
   }
 
-  it("no longer reorders transports: the method is enforced at resolve time", () => {
-    const auto = ["dash-native", "direct", "sabr-dash", "hls"] as const;
-    for (const method of PLAYBACK_METHOD_VALUES) {
-      expect(orderSourceModesByMethod([...auto], method)).toEqual([...auto]);
-    }
-  });
-
   it("a stored transport value falls back to auto", async () => {
     const { state, root } = await mountWithMethod("dash");
     try {
@@ -471,7 +463,6 @@ describe("playback method preference", () => {
     const { state, root } = await mountWithMethod("visionos", { ...fullInfo, resolvedClient: "VISIONOS" } as never, "720p");
     try {
       expect(state.latest.sourceMode).toBe("direct");
-      expect(state.latest.availableSourceModes).toEqual(["direct", "dash-native", "sabr-dash", "hls"]);
     } finally { await act(async () => root.unmount()); }
   });
 
@@ -490,7 +481,6 @@ describe("playback method preference", () => {
       // Regression: the adaptive top height used to make this "direct", which
       // split audio onto a second element and froze on quality changes.
       expect(state.latest.sourceMode).toBe("dash-native");
-      expect(state.latest.availableSourceModes).toEqual(["dash-native", "direct", "sabr-dash", "hls"]);
       expect(state.latest.selectedQualityId).toBe("137");
     } finally { await act(async () => root.unmount()); }
   });
@@ -517,10 +507,26 @@ describe("playback method preference", () => {
   });
 
   it("keeps dash first when direct tops out below the preferred quality", async () => {
-    const { state, root } = await mountWithMethod("visionos", { ...fullInfo, resolvedClient: "VISIONOS" } as never);
+    const { state, root } = await mountWithMethod("visionos", { ...fullInfo, resolvedClient: "VISIONOS" } as never, "1080p");
     try {
       expect(state.latest.sourceMode).toBe("dash-native");
-      expect(state.latest.availableSourceModes).toEqual(["dash-native", "direct", "sabr-dash", "hls"]);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("keeps dash first on Auto when an adaptive rung reaches above the muxed file", async () => {
+    // Auto must stay free to climb past the muxed ceiling through ABR.
+    const info = {
+      ...fullInfo,
+      resolvedClient: "VISIONOS",
+      variants: [
+        ...fullInfo.variants,
+        { id: "313", localUrl: "video2160", mimeType: 'video/webm; codecs="vp9"', qualityLabel: "2160p", height: 2160, isPlayable: true, isDefault: false, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive" },
+      ],
+    };
+    const { state, root } = await mountWithMethod("visionos", info as never, "Auto");
+    try {
+      expect(state.latest.sourceMode).toBe("dash-native");
+      expect(state.latest.selectedQualityId).toBe("auto");
     } finally { await act(async () => root.unmount()); }
   });
 
@@ -616,10 +622,88 @@ describe("pop-out handoff quality", () => {
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("picks fresh from the preferred quality when there is no handoff", async () => {
+  it("picks fresh on Auto when there is no handoff", async () => {
     const { state, root } = await mountWithHandoff(false);
     try {
-      expect(state.latest.selectedQualityId).toBe("v1080");
+      expect(state.latest.selectedQualityId).toBe("auto");
+    } finally { await act(async () => root.unmount()); }
+  });
+});
+
+describe("manual quality lock across recovery", () => {
+  const variant = (id: string, height: number) => ({
+    id, localUrl: `video${height}`, mimeType: 'video/mp4; codecs="avc1.4d401f"',
+    qualityLabel: `${height}p`, height, isPlayable: true, isDefault: height === 720,
+    hasAudio: false, isVideoOnly: true, deliveryMethod: "progressive",
+  });
+  const info = {
+    streamId: "s", localUrl: "video", expiresAt: "", captions: [], dashManifestUrl: "manifest",
+    variants: [variant("v720", 720), variant("v2160", 2160), variant("v4320", 4320)],
+    audioTracks: [{ id: "a", label: "Original", localUrl: "audio", mimeType: 'audio/mp4; codecs="mp4a.40.2"', isDefault: true, available: true }],
+  };
+
+  async function mount() {
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+    useDownloadsLibraryStore.setState({ loaded: true, records: [] });
+    useAppSettingsStore.setState({ values: {} });
+    usePlayerStore.setState({ currentVideo: { id: "lock-video", title: "", channelName: "" }, currentTime: 0, pipHandoff: null });
+    vi.mocked(getStreamInfo).mockReset().mockResolvedValue(info as never);
+    const state = { latest: null as unknown as ReturnType<typeof useVideoStream> };
+    function Harness() { state.latest = useVideoStream("lock-video"); return null; }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(Harness)));
+    return { state, root };
+  }
+
+  it("preservedQualityId keeps Auto, a surviving manual pick, and falls back otherwise", () => {
+    const rows = info.variants as never[];
+    expect(preservedQualityId("auto", rows, "v720")).toBe("auto");
+    expect(preservedQualityId("v4320", rows, "v720")).toBe("v4320");
+    expect(preservedQualityId("gone", rows, "v720")).toBe("v720");
+    expect(preservedQualityId("gone", rows, null)).toBe("auto");
+  });
+
+  it("a hard retry comes back on the locked height, 4320p included", async () => {
+    const { state, root } = await mount();
+    try {
+      expect(state.latest.selectedQualityId).toBe("auto");
+      await act(async () => state.latest.onSelectQuality(info.variants[2] as never));
+      expect(state.latest.selectedQualityId).toBe("v4320");
+      await act(async () => state.latest.notePlaybackTime(90));
+      await act(async () => state.latest.onHardRetry());
+      expect(getStreamInfo).toHaveBeenCalledTimes(2);
+      expect(state.latest.selectedQualityId).toBe("v4320");
+      expect(state.latest.resumeTime).toBe(90);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("an auto re-resolve after a stall keeps the lock too", async () => {
+    const { state, root } = await mount();
+    try {
+      await act(async () => state.latest.onSelectQuality(info.variants[1] as never));
+      await act(async () => state.latest.notePlaybackTime(45));
+      await act(async () => state.latest.onRetrySource("buffering-stall"));
+      expect(state.latest.selectedQualityId).toBe("v2160");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("Auto stays Auto across a hard retry", async () => {
+    const { state, root } = await mount();
+    try {
+      await act(async () => state.latest.onHardRetry());
+      expect(state.latest.selectedQualityId).toBe("auto");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("falls back when the fresh resolve no longer offers the locked variant", async () => {
+    const { state, root } = await mount();
+    try {
+      await act(async () => state.latest.onSelectQuality(info.variants[2] as never));
+      vi.mocked(getStreamInfo).mockResolvedValueOnce({
+        ...info, variants: [variant("v720", 720)],
+      } as never);
+      await act(async () => state.latest.onHardRetry());
+      expect(state.latest.selectedQualityId).toBe("auto");
     } finally { await act(async () => root.unmount()); }
   });
 });

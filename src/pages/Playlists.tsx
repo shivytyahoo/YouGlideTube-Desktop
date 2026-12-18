@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, rectSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { LayoutGrid, List, ListVideo, Loader2, Plus } from "lucide-react";
-import type { PlaylistSummary, VideoSummary } from "../types/video";
+import type { PlaylistSummary } from "../types/video";
 import { Button } from "../components/ui/Button";
 import { SearchInput } from "../components/ui/SearchInput";
 import { CategoryChips } from "../components/layout/CategoryChips";
@@ -25,7 +25,7 @@ import {
   savePlaylistCustomOrder,
   savePlaylistListOrder,
   savePlaylistsCompact,
-  sortStoredPlaylists,
+  sortPlaylistEntries,
   type PlaylistListOrder,
 } from "../lib/playlistListOrder";
 import {
@@ -34,15 +34,13 @@ import {
   PLAYLIST_LIBRARY_UPDATED_EVENT,
   removePlaylistFromLibrary,
   savePlaylistToLibrary,
+  getPlaylistTimestamp,
   storedPlaylistToCardSummary,
+  WATCH_LATER_PLAYLIST_ID,
   type StoredPlaylist,
 } from "../lib/playlistLibrary";
 import { isSystemServerPlaylistId, useServerPlaylistsStore } from "../store/useServerPlaylistsStore";
 import { useUiStore } from "../store/useUiStore";
-
-interface PlaylistsProps {
-  onPlay: (track: VideoSummary) => void;
-}
 
 type PlaylistFilter = "All" | "Owned" | "Saved";
 type LocalPlaylist = StoredPlaylist;
@@ -64,7 +62,7 @@ function DraggablePlaylist({ id, children }: { id: string; children: React.React
   );
 }
 
-export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
+export const Playlists: React.FC = () => {
   const gridStyle = useGridStyle({ gapRem: 1.5 });
   const navigate = useNavigate();
   const [playlists, setPlaylists] = useState<LocalPlaylist[]>([]);
@@ -84,31 +82,54 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
   const loadServerPlaylists = useServerPlaylistsStore((s) => s.load);
   const deleteServerPlaylist = useServerPlaylistsStore((s) => s.deletePlaylist);
 
-  const visibleServerPlaylists = useMemo(() => {
+  // One merged list: the account's playlists and this device's, deduped by
+  // id (the server row wins over a saved local copy of the same playlist),
+  // Watch Later left to its own shelf, all under the one sort/drag order.
+  type Entry =
+    | { kind: "server"; summary: PlaylistSummary }
+    | { kind: "local"; playlist: LocalPlaylist };
+  const mergedEntries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return serverPlaylists.filter((playlist) => {
-      if (isSystemServerPlaylistId(playlist.id)) return false;
-      if (filter === "Saved") return false;
-      return !query || playlist.title.toLowerCase().includes(query);
+    const entries: { id: string; name: string; timestamp: number; value: Entry }[] = [];
+    const seen = new Set<string>();
+    serverPlaylists.forEach((playlist, index) => {
+      if (isSystemServerPlaylistId(playlist.id) || filter === "Saved") return;
+      if (query && !playlist.title.toLowerCase().includes(query)) return;
+      if (seen.has(playlist.id)) return;
+      seen.add(playlist.id);
+      entries.push({
+        id: playlist.id,
+        name: playlist.title,
+        // Server rows keep the server's order at the head of "newest".
+        timestamp: Number.MAX_SAFE_INTEGER - index,
+        value: { kind: "server", summary: playlist },
+      });
     });
-  }, [filter, searchQuery, serverPlaylists]);
-
-  const visiblePlaylists = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-
-    const matching = playlists.filter((playlist) => {
+    for (const playlist of playlists) {
+      if (playlist.id === WATCH_LATER_PLAYLIST_ID || seen.has(playlist.id)) continue;
       const source = playlist.source ?? "Owned";
-      const matchesFilter = filter === "All" || source === filter;
-      const matchesSearch = !query || [
-        playlist.name,
-        playlist.description ?? "",
-        ...playlist.tracks.map((track) => track.title),
-      ].some((value) => value.toLowerCase().includes(query));
-
-      return matchesFilter && matchesSearch;
-    });
-    return sortStoredPlaylists(matching, order, customOrder);
-  }, [customOrder, filter, order, playlists, searchQuery]);
+      if (filter !== "All" && source !== filter) continue;
+      if (
+        query &&
+        ![playlist.name, playlist.description ?? "", ...playlist.tracks.map((track) => track.title)].some(
+          (value) => value.toLowerCase().includes(query),
+        )
+      ) {
+        continue;
+      }
+      seen.add(playlist.id);
+      entries.push({
+        id: playlist.id,
+        name: playlist.name,
+        timestamp: getPlaylistTimestamp(playlist),
+        value: { kind: "local", playlist },
+      });
+    }
+    return sortPlaylistEntries(entries, order, customOrder);
+  }, [customOrder, filter, order, playlists, searchQuery, serverPlaylists]);
+  const hasAnyPlaylist =
+    serverPlaylists.some((playlist) => !isSystemServerPlaylistId(playlist.id)) ||
+    playlists.some((playlist) => playlist.id !== WATCH_LATER_PLAYLIST_ID);
 
   // Only the whole list can be dragged: with some hidden, a drop has no clear place among them.
   const canDrag = order === "custom" && filter === "All" && !searchQuery.trim();
@@ -133,10 +154,10 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
   const handleCreatePlaylist = async (name: string, description: string) => {
     try {
       if (await getAccountSignedIn().catch(() => false)) {
-        // Signed in, the playlist is created on the account, as Android
-        // does — the description stays local-only, the account API takes
-        // a title only.
-        await useServerPlaylistsStore.getState().create(name);
+        const created = await useServerPlaylistsStore.getState().create(name);
+        if (description.trim()) {
+          await useServerPlaylistsStore.getState().setDescription(created.id, description.trim());
+        }
       } else {
         await createStoredPlaylist(name, description);
       }
@@ -160,7 +181,7 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
-    const ids = visiblePlaylists.map((playlist) => playlist.id);
+    const ids = mergedEntries.map((entry) => entry.id);
     const move = resolveDragMove(event, ids);
     if (!move) return;
     const next = arrayMove(ids, move[0], move[1]);
@@ -254,7 +275,7 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
             />
           </div>
 
-          {canDrag && visiblePlaylists.length > 1 ? (
+          {canDrag && mergedEntries.length > 1 ? (
             <p className="text-sm text-chrome-neutral-400">{getString("playlists_drag_hint")}</p>
           ) : null}
 
@@ -263,7 +284,7 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
               <Loader2 className="animate-spin text-[var(--color-primary)]" size={36} />
               <p className="text-sm font-medium text-chrome-neutral-500">{getString('playlists_assembling_library_index')}</p>
             </div>
-          ) : playlists.length === 0 && visibleServerPlaylists.length === 0 ? (
+          ) : !hasAnyPlaylist ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-chrome-neutral-800 bg-surface-container-low p-8 py-24 text-center">
               <ListVideo className="mb-4 text-chrome-neutral-600" size={48} />
               <h3 className="font-medium text-chrome-neutral-200">{getString('playlists_no_playlists_yet')}</h3>
@@ -271,7 +292,7 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
                 Create a playlist to start building a media collection.
               </p>
             </div>
-          ) : visiblePlaylists.length === 0 && visibleServerPlaylists.length === 0 ? (
+          ) : mergedEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-chrome-neutral-800 bg-surface-container-low p-8 py-20 text-center">
               <ListVideo className="mb-4 text-chrome-neutral-600" size={44} />
               <h3 className="font-medium text-chrome-neutral-200">{getString('playlists_no_matching_playlists')}</h3>
@@ -281,30 +302,34 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
             </div>
           ) : (
             <DndContext sensors={dragSensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-              <SortableContext items={visiblePlaylists.map((playlist) => playlist.id)} strategy={rectSortingStrategy}>
+              <SortableContext items={mergedEntries.map((entry) => entry.id)} strategy={rectSortingStrategy}>
                 <div className={compact ? "flex flex-col gap-3" : "video-grid gap-y-6"} style={compact ? undefined : gridStyle}>
-                  {visibleServerPlaylists.map((playlist) => (
-                    <PlaylistCard
-                      key={playlist.id}
-                      playlist={playlist}
-                      isInLibrary
-                      onClick={handlePlaylistClick}
-                      onSaveToLibrary={() => true}
-                      onRemoveFromLibrary={handleServerRemove}
-                    />
-                  ))}
-                  {visiblePlaylists.map((playlist) => {
-                    const card = (
-                      <PlaylistCard
-                        key={playlist.id}
-                        playlist={storedPlaylistToCardSummary(playlist)}
-                        isInLibrary={playlists.some((localPlaylist) => localPlaylist.id === playlist.id)}
-                        onClick={handlePlaylistClick}
-                        onSaveToLibrary={handleSaveToLibrary}
-                        onRemoveFromLibrary={handleRemoveFromLibrary}
-                      />
+                  {mergedEntries.map((entry) => {
+                    const card =
+                      entry.value.kind === "server" ? (
+                        <PlaylistCard
+                          key={entry.id}
+                          playlist={entry.value.summary}
+                          isInLibrary
+                          onClick={handlePlaylistClick}
+                          onSaveToLibrary={() => true}
+                          onRemoveFromLibrary={handleServerRemove}
+                        />
+                      ) : (
+                        <PlaylistCard
+                          key={entry.id}
+                          playlist={storedPlaylistToCardSummary(entry.value.playlist)}
+                          isInLibrary
+                          onClick={handlePlaylistClick}
+                          onSaveToLibrary={handleSaveToLibrary}
+                          onRemoveFromLibrary={handleRemoveFromLibrary}
+                        />
+                      );
+                    return canDrag ? (
+                      <DraggablePlaylist key={entry.id} id={entry.id}>{card}</DraggablePlaylist>
+                    ) : (
+                      card
                     );
-                    return canDrag ? <DraggablePlaylist key={playlist.id} id={playlist.id}>{card}</DraggablePlaylist> : card;
                   })}
                 </div>
               </SortableContext>

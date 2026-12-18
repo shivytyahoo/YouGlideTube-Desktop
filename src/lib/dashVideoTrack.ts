@@ -23,8 +23,10 @@ const topHeight = (track: DashVideoTrack) =>
 
 /**
  * The set Auto climbs in: the SDR set reaching the highest resolution, so a fast
- * network isn't held back. Sets that tie go to the preferred codec, then to the
- * one that decodes most widely, so a video that tops out at 1080p stays on H.264.
+ * network isn't held back. Sets that tie go to an explicit preferred codec,
+ * then an explicit fallback codec, then to the lightest codec (AV1, then VP9,
+ * then H.264). Callers pass only sets this machine can decode, so H.264 is
+ * the decode fallback, never the default preference.
  */
 export function pickAutoVideoTrack(
   tracks: DashVideoTrack[],
@@ -147,4 +149,27 @@ export function droppedLastAudioAdaptationSet(event: unknown): boolean {
   if (!isAudioAdaptationSet(payload?.adaptationSet)) return false;
   const remaining = payload?.remainingAdaptationSets;
   return !remaining || !remaining.some(isAudioAdaptationSet);
+}
+
+/** The quality row a playing representation corresponds to, if it is listed. */
+export function variantForRepresentation(
+  representation: RepresentationRef | null | undefined,
+  qualities: StreamVariant[],
+): StreamVariant | undefined {
+  if (!representation) return undefined;
+  return variantFor(representation, qualities);
+}
+
+/**
+ * Whether the representation actually playing is HDR, from its quality row
+ * when listed and from its label otherwise — never from the row the viewer
+ * selected, which Auto may not be playing yet (or any more).
+ */
+export function isHdrRepresentation(
+  representation: RepresentationRef | null | undefined,
+  qualities: StreamVariant[],
+): boolean {
+  const variant = variantForRepresentation(representation, qualities);
+  if (variant) return !!variant.isHdr || !!variant.qualityLabel?.includes("HDR");
+  return !!representation && representationLabel(representation, qualities).includes("HDR");
 }

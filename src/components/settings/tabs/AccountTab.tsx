@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Check, CircleUserRound, LogIn, LogOut, UserPlus, X } from "lucide-react";
-import { Button } from "../../ui/Button";
 import { SettingItem } from "../SettingItem";
 import { SettingsGroup } from "../SettingsGroup";
 import { GoogleSignInDialog } from "../../GoogleSignInDialog";
@@ -126,11 +125,7 @@ export function AccountTab() {
             description={getString("account_sign_in_subtitle")}
             icon={<LogIn className="h-5 w-5" />}
             onSelect={openSignIn}
-          >
-            <Button variant="secondary" size="sm" onClick={openSignIn}>
-              {getString("account_sign_in")}
-            </Button>
-          </SettingItem>
+          />
         )}
       </SettingsGroup>
 
