@@ -1,6 +1,6 @@
 pkgbase = youglidetube-desktop
 	pkgdesc = YouTube and YouTube Music desktop client with Google sign-in
-	pkgver = 1.0.5
+	pkgver = 1.0.7
 	pkgrel = 1
 	url = https://github.com/shivytyahoo/YouGlideTube-Desktop
 	arch = x86_64
@@ -28,7 +28,7 @@ pkgbase = youglidetube-desktop
 	optdepends = libayatana-appindicator: music controls in the system tray
 	conflicts = youglidetube-desktop-bin
 	options = !debug
-	source = youglidetube-desktop-1.0.5.tar.gz::https://github.com/shivytyahoo/YouGlideTube-Desktop/archive/refs/tags/v1.0.5.tar.gz
-	sha256sums = b2a73b16804106115a8679a3ab9f77ee93f9fd378144972a0af009d01e017cff
+	source = youglidetube-desktop-1.0.7.tar.gz::https://github.com/shivytyahoo/YouGlideTube-Desktop/archive/refs/tags/v1.0.7.tar.gz
+	sha256sums = acf56874090ba18366a544cacaa99c41a4e3d97daf02d48e1bd6123eea8e4324
 
 pkgname = youglidetube-desktop
