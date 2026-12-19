@@ -71,8 +71,16 @@ describe("pickDashStart with a chosen quality", () => {
 });
 
 describe("pickDashStart on Auto", () => {
-  it("stays at dash.js's start until a speed is known, in the set it will climb", () => {
-    expect(start(null, null)).toEqual({ bitrateKbps: null, setId: "video-vp9-mp4" });
+  it("starts at a sustainable rung until a speed is known, in the set it will climb", () => {
+    expect(start(null, null)).toEqual({ bitrateKbps: 8000, setId: "video-vp9-mp4" });
+  });
+
+  it("never opens at the top rung on a burst-poisoned speed estimate", () => {
+    // Measured on the user's machine: a 503 Mbps estimate opened Auto at a
+    // 201 Mbps rung. The start cap keeps the first segment instant; ABR
+    // climbs afterwards on sustained evidence.
+    expect(start(null, 503_244).bitrateKbps).toBe(10_000);
+    expect(start(null, 238_760).bitrateKbps).toBe(10_000);
   });
 
   it("starts where the first segment loads as quickly as a chosen quality's must", () => {
@@ -89,7 +97,7 @@ describe("pickDashStart on Auto", () => {
   });
 
   it("names no set when the manifest offers none", () => {
-    expect(start(null, null, [])).toEqual({ bitrateKbps: null, setId: null });
+    expect(start(null, null, [])).toEqual({ bitrateKbps: 8000, setId: null });
   });
 });
 
@@ -151,10 +159,20 @@ describe("measured speed", () => {
     expect(readMeasuredSpeedKbps()).toBe(8389);
   });
 
-  it("moves toward new readings without jumping", () => {
+  it("falls fast on a real dip but rises only on sustained evidence", () => {
     recordVideoSegmentSpeed(segment(MB, 1000));
     recordVideoSegmentSpeed(segment(MB, 4000));
-    expect(readMeasuredSpeedKbps()).toBe(Math.round(8389 + (2097 - 8389) * 0.3));
+    expect(readMeasuredSpeedKbps()).toBe(Math.round(8389 + (2097 - 8389) * 0.5));
+  });
+
+  it("ignores a burst segment that lands too fast to be throughput", () => {
+    recordVideoSegmentSpeed(segment(8 * MB, 200));
+    expect(readMeasuredSpeedKbps()).toBeNull();
+  });
+
+  it("clamps a poisoned stored estimate on read", () => {
+    window.localStorage.setItem("dash_measured_speed_kbps", "503244");
+    expect(readMeasuredSpeedKbps()).toBe(100_000);
   });
 
   it("shares one stored reading across the install, because the connection belongs to the computer", () => {
@@ -199,10 +217,12 @@ describe("autoMaxBitrateKbps", () => {
   });
 
   it("leaves Auto uncapped until a measurement exists", () => {
-    expect(autoMaxBitrateKbps(null)).toBe(-1);
-    expect(autoMaxBitrateKbps(undefined)).toBe(-1);
-    expect(autoMaxBitrateKbps(0)).toBe(-1);
-    expect(autoMaxBitrateKbps(Number.NaN)).toBe(-1);
+    // No measurement yet is a conservative cap, never uncapped.
+    expect(autoMaxBitrateKbps(null)).toBe(8000);
+    expect(autoMaxBitrateKbps(undefined)).toBe(8000);
+    expect(autoMaxBitrateKbps(0)).toBe(8000);
+    expect(autoMaxBitrateKbps(Number.NaN)).toBe(8000);
+    expect(autoMaxBitrateKbps(503_244)).toBe(100_000);
   });
 
   it("never caps below a playable floor on a very slow reading", () => {

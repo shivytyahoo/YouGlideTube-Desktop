@@ -11,7 +11,24 @@ const START_SPEED_MARGIN = 2.5;
 const MEASURED_SPEED_KEY = "dash_measured_speed_kbps";
 // A small segment's time is mostly latency, which would read as a slow connection.
 const MIN_SAMPLE_BYTES = 256 * 1024;
-const SAMPLE_WEIGHT = 0.3;
+// A segment that lands this fast came from cache or a googlevideo burst, not
+// from sustained throughput: a 5 s segment in 200 ms reads as 25x its bitrate.
+// Counting it poisoned the estimate to 200-500 Mbps on a ~48 Mbps link, and
+// Auto then opened at a 95-201 Mbps rung and rebuffered seconds in.
+const MIN_SAMPLE_ELAPSED_MS = 500;
+// No home link sustains more than this for segment fetching; anything above
+// it is a burst artifact. Clamping on read also heals installs whose stored
+// estimate was already poisoned.
+const MAX_MEASURED_KBPS = 100_000;
+// Auto opens at a rung that shows a picture instantly, then climbs on
+// sustained segment evidence like the mobile player. Opening at the top
+// rung is what made desktop feel rough next to mobile/TV/Lite.
+const AUTO_START_CAP_KBPS = 10_000;
+// With no measurement yet Auto is capped here until the first segments land,
+// instead of running uncapped.
+const AUTO_UNMEASURED_CAP_KBPS = 8_000;
+// A measurement from another network or another day must not steer a start.
+const MEASURED_SPEED_TTL_MS = 30 * 60_000;
 
 export interface DashStart {
   bitrateKbps: number | null;
@@ -71,7 +88,10 @@ export function pickDashStart(input: {
 
   if (!selected) {
     return {
-      bitrateKbps: speedKbps === null ? null : Math.floor(speedKbps / START_SPEED_MARGIN),
+      bitrateKbps:
+        speedKbps === null
+          ? AUTO_UNMEASURED_CAP_KBPS
+          : Math.min(AUTO_START_CAP_KBPS, Math.floor(speedKbps / START_SPEED_MARGIN)),
       setId: pickAutoVideoTrack(tracks, preferredCodec, fallbackCodec)?.id ?? null,
     };
   }
@@ -89,8 +109,16 @@ export function pickDashStart(input: {
 
 export function readMeasuredSpeedKbps(): number | null {
   try {
-    const value = Number(profileStorage.getItem(MEASURED_SPEED_KEY));
-    return Number.isFinite(value) && value > 0 ? value : null;
+    const raw = profileStorage.getItem(MEASURED_SPEED_KEY);
+    if (!raw) return null;
+    const [valuePart, stampPart] = raw.split(":");
+    const value = Number(valuePart);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const stamp = Number(stampPart);
+    if (Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp > MEASURED_SPEED_TTL_MS) {
+      return null;
+    }
+    return Math.min(value, MAX_MEASURED_KBPS);
   } catch {
     return null;
   }
@@ -117,13 +145,18 @@ export function recordVideoSegmentSpeed(event: unknown): void {
   if (!request.startDate || !request.endDate || (request.bytesLoaded ?? 0) < MIN_SAMPLE_BYTES) return;
 
   const elapsedMs = new Date(request.endDate).getTime() - new Date(request.startDate).getTime();
-  if (!(elapsedMs > 0)) return;
+  if (!(elapsedMs >= MIN_SAMPLE_ELAPSED_MS)) return;
 
-  const sampleKbps = ((request.bytesLoaded ?? 0) * 8) / elapsedMs;
+  const sampleKbps = Math.min(
+    MAX_MEASURED_KBPS,
+    ((request.bytesLoaded ?? 0) * 8) / elapsedMs,
+  );
   const previous = readMeasuredSpeedKbps();
-  const next = previous === null ? sampleKbps : previous + (sampleKbps - previous) * SAMPLE_WEIGHT;
+  // Rise only on sustained evidence, fall fast on a real dip.
+  const weight = previous === null || sampleKbps < previous ? 0.5 : 0.1;
+  const next = previous === null ? sampleKbps : previous + (sampleKbps - previous) * weight;
   try {
-    profileStorage.setItem(MEASURED_SPEED_KEY, String(Math.round(next)));
+    profileStorage.setItem(MEASURED_SPEED_KEY, `${Math.round(next)}:${Date.now()}`);
   } catch {
     // Without storage the next video just starts as if nothing had been measured.
   }
@@ -139,11 +172,16 @@ export const AUTO_CLIMB_HEADROOM = 1.5;
 
 /**
  * The Auto-only maxBitrate ceiling (kbps, dash.js units) for a measured
- * throughput. No measurement yet means no ceiling (-1): dash.js's own ABR
- * and the portal-size limit govern until segment evidence arrives, and the
- * ceiling is refreshed as each segment lands. Manual picks never see it.
+ * throughput. No measurement yet means a conservative cap until segment
+ * evidence arrives (the ceiling refreshes as each segment lands), never
+ * uncapped. Manual picks never see it.
  */
 export function autoMaxBitrateKbps(measuredKbps: number | null | undefined): number {
-  if (!measuredKbps || !Number.isFinite(measuredKbps) || measuredKbps <= 0) return -1;
-  return Math.max(1, Math.floor(measuredKbps / AUTO_CLIMB_HEADROOM));
+  if (!measuredKbps || !Number.isFinite(measuredKbps) || measuredKbps <= 0) {
+    return AUTO_UNMEASURED_CAP_KBPS;
+  }
+  return Math.max(
+    1,
+    Math.min(MAX_MEASURED_KBPS, Math.floor(measuredKbps / AUTO_CLIMB_HEADROOM)),
+  );
 }

@@ -269,7 +269,22 @@ pub async fn prewarm_pip_window<R: Runtime>(
 pub fn park_pip_window<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, PipState>,
+    handoff_id: Option<String>,
 ) -> Result<(), ErrorResponse> {
+    // Compare-and-park: a stale or queued park from an earlier handoff must
+    // never clear a newer session. Queued return/close clicks used to fire
+    // seconds later, mid-handoff, killing the pop-out they were not for.
+    if let Some(current) = state.read()? {
+        if let Some(id) = handoff_id.as_deref() {
+            if !id.is_empty() && current.handoff_id != id {
+                tracing::info!("pip_window_park_ignored_stale");
+                return Ok(());
+            }
+        }
+    } else {
+        // Already parked: no emit, no hide, no log spam per extra click.
+        return Ok(());
+    }
     state.store(None)?;
     if let Some(window) = app.get_webview_window(PIP_WINDOW_LABEL) {
         let _ = app.emit_to(PIP_WINDOW_LABEL, SESSION_CHANGED_EVENT, ());

@@ -103,7 +103,11 @@ export function decideTakeoverSeek(input: {
 }
 
 /** Buffered media the pop-out must hold before the main window may stop. */
-export const TAKEOVER_READY_BUFFER_SECONDS = 5;
+// 2.5 s, not 5: main and pop-out fetch the same stream at once during
+// warm-up, so demanding 5 s ahead starved readiness until the 15 s handoff
+// timeout parked every pop-out. The takeover seek still lands inside this
+// cushion, and the pop-out keeps buffering after the swap.
+export const TAKEOVER_READY_BUFFER_SECONDS = 2.5;
 
 /** How closely the silent pop-out must shadow the live position before the swap. */
 export const TAKEOVER_READY_DRIFT_SECONDS = 0.75;
@@ -188,7 +192,7 @@ export function popoutReadyForTakeover(input: TakeoverReadyInput): boolean {
     if (Math.abs(input.audio.currentTimeSeconds - input.currentTimeSeconds) > 0.35) return false;
     if (
       bufferedAheadSeconds(input.audio.buffered, input.audio.currentTimeSeconds) <
-      Math.min(3, remaining)
+      Math.min(1.5, remaining)
     ) {
       return false;
     }
@@ -199,7 +203,7 @@ export function popoutReadyForTakeover(input: TakeoverReadyInput): boolean {
   if (Math.abs(input.targetSeconds - input.currentTimeSeconds) <= TAKEOVER_READY_DRIFT_SECONDS) {
     return true;
   }
-  return bufferedAheadSeconds(input.buffered, input.targetSeconds) >= 3;
+  return bufferedAheadSeconds(input.buffered, input.targetSeconds) >= 2;
 }
 
 export type WarmupSeekDecision = "none" | "buffered" | "exact" | "wait";

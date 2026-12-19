@@ -176,9 +176,16 @@ export function readStreamInfoEntry(
   videoId: string,
   maxAgeMs: number = STREAM_INFO_TTL_MS,
 ): CacheEntry | null {
-  const entry = cache.get(videoId);
-  if (!entry) return null;
-  return Date.now() - entry.resolvedAt >= maxAgeMs ? null : entry;
+  // A forced playback method caches under "<method>:<id>"; reading only the
+  // bare Auto key made every forced-method handoff carry no stream, so the
+  // pop-out re-walked the whole client ladder before its first frame.
+  let newest: CacheEntry | null = null;
+  for (const [key, entry] of cache) {
+    if (key !== videoId && !key.endsWith(`:${videoId}`)) continue;
+    if (Date.now() - entry.resolvedAt >= maxAgeMs) continue;
+    if (!newest || entry.resolvedAt > newest.resolvedAt) newest = entry;
+  }
+  return newest;
 }
 
 /**
@@ -201,6 +208,12 @@ export function primeStreamInfo(
   // purged on arrival; a refusal still falls through to a fresh resolve.
   const effectiveResolvedAt = Math.max(resolvedAt, Date.now() - STREAM_INFO_TTL_MS + 60_000);
   writeCache(videoId, "auto", info, effectiveResolvedAt);
+  // The receiving window may run a forced playback method and look the
+  // stream up under that method's key; prime those too, or the handoff
+  // stream is invisible to exactly the users who forced a method.
+  for (const method of ["visionos", "ios_producer", "android_vr", "kids", "sabr", "tv"]) {
+    writeCache(videoId, method, info, effectiveResolvedAt);
+  }
 }
 
 /** Drops every cached resolve for [videoId], under every method: a fresh

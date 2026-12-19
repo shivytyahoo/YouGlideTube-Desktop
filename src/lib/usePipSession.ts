@@ -59,7 +59,7 @@ const TAKEOVER_SEEK_WAIT_MS = 6000;
 const WARMUP_SEEK_COOLDOWN_MS = 1500;
 
 /** Longest returning playback waits for the main window to confirm it is playing. */
-const HANDBACK_APPLIED_TIMEOUT_MS = 7000;
+const HANDBACK_APPLIED_TIMEOUT_MS = 2500;
 
 /**
  * Drives the pop-out player window: hydrates its own player store from the
@@ -488,6 +488,11 @@ export function usePipSession() {
   }, []);
 
   const returnToMainWindow = useCallback(async () => {
+    // Single-flight: every extra expand click used to queue another return
+    // whose park fired seconds later, into the next handoff.
+    if (parkingRef.current) return;
+    parkingRef.current = true;
+    try {
     const videoId = usePlayerStore.getState().currentVideo?.id;
     const handoffId = handoffIdRef.current;
     // Keep playing until the main window confirms its own player is running;
@@ -515,9 +520,12 @@ export function usePipSession() {
     // Park the shell for the next minimize instead of destroying it and
     // paying the cold-webview cost again. Parking clears the session, which
     // stops this player; the handback above is the only one that fires.
-    await parkPipWindow().catch(async () => {
+    await parkPipWindow(handoffId).catch(async () => {
       await getCurrentWindow().destroy().catch(() => {});
     });
+    } finally {
+      parkingRef.current = false;
+    }
   }, [handBack]);
 
   const closeWindow = useCallback(async () => {
@@ -525,7 +533,7 @@ export function usePipSession() {
     parkingRef.current = true;
     try {
       await handBack(false);
-      await parkPipWindow().catch(async () => {
+      await parkPipWindow(handoffIdRef.current).catch(async () => {
         await getCurrentWindow().destroy().catch(() => {});
       });
     } finally {
@@ -548,7 +556,7 @@ export function usePipSession() {
           parkingRef.current = true;
           try {
             await handBack(false);
-            await parkPipWindow().catch(async () => {
+            await parkPipWindow(handoffIdRef.current).catch(async () => {
               await getCurrentWindow().destroy().catch(() => {});
             });
           } finally {

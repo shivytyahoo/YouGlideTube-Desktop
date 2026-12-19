@@ -739,7 +739,7 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.SHORTS_PREVIEW_QUALITY, "quality", "auto", "wired", ["auto", "low", "high"]),
   str(SETTINGS.THUMBNAIL_QUALITY, "quality", "auto", "wired", ["auto", "standard", "high"]),
   str(SETTINGS.DEFAULT_VIDEO_CODEC, "quality", "Auto", "wired", ["Auto", "H.264", "VP9", "AV1"]),
-  bool(SETTINGS.FAST_QUALITY_SWITCH_ENABLED, "quality", false, "wired"),
+  bool(SETTINGS.FAST_QUALITY_SWITCH_ENABLED, "quality", true, "wired"),
   str(SETTINGS.SHORTS_QUALITY_WIFI, "quality", "720p", "wired", QUALITY_VALUES),
   bool(SETTINGS.SHORTS_GROUPED_QUALITY, "quality", false, "wired"),
   str(SETTINGS.MUSIC_AUDIO_QUALITY, "quality", "Auto", "wired", ["Auto", "High", "Medium", "Low"]),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react
 import * as dashjs from "dashjs";
 import { Captions, Volume2, VolumeX } from "lucide-react";
 import { createProxiedDashPlayer } from "../../lib/dashSetup";
-import { manifestVideoTracks, pickDashStart, readMeasuredSpeedKbps, recordVideoSegmentSpeed } from "../../lib/dashStartQuality";
+import { manifestVideoTracks, pickDashStart, readMeasuredSpeedKbps } from "../../lib/dashStartQuality";
 import { getString } from "../../lib/i18n/index";
 import {
   INLINE_PLAY_DELAY_MS,
@@ -134,12 +134,12 @@ export function VideoInlinePreview({ videoId, clearTopEnd = false }: VideoInline
       if (start.setId) player.setInitialMediaSettingsFor("video", { id: start.setId });
     };
     player.on(events.MANIFEST_LOADED, onManifestLoaded);
-    player.on(events.FRAGMENT_LOADING_COMPLETED, recordVideoSegmentSpeed);
+    // Preview segments do not feed the speed estimate: small muted previews
+    // burst from cache and poisoned the start quality for real playback.
     player.on(events.ERROR, fail);
     player.initialize(video, source.url, true);
     return () => {
       player.off(events.MANIFEST_LOADED, onManifestLoaded);
-      player.off(events.FRAGMENT_LOADING_COMPLETED, recordVideoSegmentSpeed);
       player.off(events.ERROR, fail);
       video.removeEventListener("error", fail);
       player.reset();

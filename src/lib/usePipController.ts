@@ -107,7 +107,19 @@ export function usePipController() {
         // already moved on from: that one belongs to a pop-out we closed
         // ourselves, and acting on it would tear down whatever replaced it.
         const store = usePlayerStore.getState();
-        if (store.videoPlayerMode !== "window") return;
+        if (store.videoPlayerMode !== "window") {
+          // A handback during a pending handoff: playback never left this
+          // window, so acknowledge at once. Returning silently left the
+          // pop-out waiting out its full timeout before parking, and its
+          // late park then landed inside the next handoff.
+          if (store.isPipHandoffInProgress) {
+            void emit(PIP_EVENTS.handbackApplied, {
+              handoffId: payload.handoffId,
+              videoId: payload.videoId,
+            } satisfies PipHandbackAppliedPayload).catch(() => {});
+          }
+          return;
+        }
         const video = store.currentVideo;
         if (!video || video.id !== payload.videoId) {
           store.expandVideoPlayer();

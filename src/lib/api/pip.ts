@@ -177,8 +177,8 @@ export function prewarmPipWindow(alwaysOnTop: boolean): Promise<void> {
 }
 
 /** Stops and hides the pop-out, keeping its shell for the next handoff. */
-export function parkPipWindow(): Promise<void> {
-  return invokeBackend("park_pip_window");
+export function parkPipWindow(handoffId?: string): Promise<void> {
+  return invokeBackend("park_pip_window", { handoffId: handoffId ?? null });
 }
 
 export function setPipAlwaysOnTop(alwaysOnTop: boolean): Promise<void> {

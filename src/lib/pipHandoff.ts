@@ -270,7 +270,7 @@ export async function openPopoutPlayer(): Promise<boolean> {
     void logToBackend("warn", "pop-out handoff timed out; playback stays in the main window", {
       videoId: video.id,
     });
-    await dismissPopoutPlayer();
+    await dismissPopoutPlayer(handoffId);
     pauseIfHiddenWithoutBackgroundPlay();
     finishInProgress();
     return true;
@@ -324,6 +324,6 @@ export async function requestPopoutReturn(): Promise<void> {
  * Parks the pop-out — used when this window takes over playback. The shell
  * stays warm and hidden for the next minimize instead of being destroyed.
  */
-export async function dismissPopoutPlayer(): Promise<void> {
-  await parkPipWindow().catch(() => {});
+export async function dismissPopoutPlayer(handoffId?: string): Promise<void> {
+  await parkPipWindow(handoffId).catch(() => {});
 }

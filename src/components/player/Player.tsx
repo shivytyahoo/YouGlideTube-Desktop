@@ -933,7 +933,11 @@ export const Player: React.FC<PlayerProps> = ({
           ),
         },
       });
-      player.setRepresentationForTypeById("video", targetRepresentation.id, false);
+      // A quality the viewer picked applies now, not after the whole
+      // buffered cushion plays out: forceReplace swaps the buffered
+      // segments for the chosen rung, like the mobile track-selector
+      // switch. Audio is a separate set and keeps playing through it.
+      player.setRepresentationForTypeById("video", targetRepresentation.id, true);
     } catch (switchError) {
       qualitySwitchSnapshotRef.current = null;
       setPendingQualitySwitch(null);
@@ -1373,6 +1377,10 @@ export const Player: React.FC<PlayerProps> = ({
     if (seekLeavesLoop(loopChapter, currentVideo?.id, nextTime)) {
       usePlayerStore.getState().setLoopChapter(null);
     }
+    // A deliberate seek wins over the quality-switch rewind guard: without
+    // this, seeking backwards right after picking a quality was "corrected"
+    // back to where the switch started.
+    qualitySwitchSnapshotRef.current = null;
     video.currentTime = nextTime;
     if (audio) {
       audioHoldRef.current = false;
@@ -2251,11 +2259,17 @@ export const Player: React.FC<PlayerProps> = ({
       // that much media is buffered again, rather than resuming on the
       // first frame and stalling again a second later. Startup is the
       // startup cushion's job, and a live edge must not be held back.
+      // A seek's own waiting is not starvation: holding there paused the
+      // element, the seek then orphaned the hold, and playback sat frozen
+      // for seconds after canplay with no resume path.
+      const seekInduced =
+        video.seeking || Date.now() - (lastSeekAtRef.current ?? 0) < 1200;
       if (
         playbackStartAtRef.current !== null &&
         !isLive &&
         desiredPlayingRef.current &&
-        !rebufferHoldRef.current
+        !rebufferHoldRef.current &&
+        !seekInduced
       ) {
         rebufferHoldRef.current = true;
         rebufferHoldSinceRef.current = Date.now();
@@ -2286,9 +2300,18 @@ export const Player: React.FC<PlayerProps> = ({
       });
     };
     const resumeExternalAudio = (eventName: string) => {
-      // canplay fires while the rebuffer hold keeps the element paused; the
-      // spinner and the external-audio hold stay until the cushion releases.
-      if (rebufferHoldRef.current) return;
+      // canplay with media buffered ahead means the seek/starvation is over:
+      // release the hold here instead of waiting for the cushion interval,
+      // which never ran once the seeking handler cleared the buffering flag.
+      if (rebufferHoldRef.current) {
+        const ahead = bufferedAheadSeconds(video.buffered, video.currentTime);
+        if (!desiredPlayingRef.current || video.ended) return;
+        if (ahead < 1 && video.readyState < 4) return;
+        rebufferHoldRef.current = false;
+        rebufferHoldSinceRef.current = null;
+        logPlayerEvent("rebuffer-hold-released", { bufferedAhead: ahead, via: eventName });
+        if (video.paused) void video.play().catch(() => {});
+      }
       clearMediaBuffering();
       waitingSinceRef.current = null;
       if (playbackStartAtRef.current === null) playbackStartAtRef.current = Date.now();
@@ -2321,7 +2344,13 @@ export const Player: React.FC<PlayerProps> = ({
     const onVideoPlaying = () => resumeExternalAudio("html-video-playing");
     const onVideoSeeking = () => {
       lastSeekAtRef.current = Date.now();
+      const holdWasActive = rebufferHoldRef.current;
       rebufferHoldRef.current = false;
+      // The hold paused the element; clearing it without resuming left the
+      // video frozen after the seek even though playback was desired.
+      if (holdWasActive && desiredPlayingRef.current && video.paused && !video.ended) {
+        void video.play().catch(() => {});
+      }
       rebufferHoldSinceRef.current = null;
       clearMediaBuffering();
       waitingSinceRef.current = null;
