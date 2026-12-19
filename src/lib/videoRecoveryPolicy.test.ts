@@ -29,6 +29,27 @@ describe("shouldAutoReResolve", () => {
     expect(shouldAutoReResolve(history, { ...attempt, position: 1200 + RERESOLVE_SPACING_SECONDS })).toBe(true);
   });
 
+  it("re-resolves again when the last recovery never played", () => {
+    const history = recordAutoReResolve(null, "v", 1200);
+    expect(
+      shouldAutoReResolve(history, {
+        ...attempt,
+        position: 1200,
+        sourcePlayed: false,
+        hasNextSource: false,
+      }),
+    ).toBe(true);
+    // With another source mode left, that mode is still tried first.
+    expect(
+      shouldAutoReResolve(history, {
+        ...attempt,
+        position: 1200,
+        sourcePlayed: false,
+        hasNextSource: true,
+      }),
+    ).toBe(false);
+  });
+
   it("stops after three recoveries of one video", () => {
     let history: ReResolveHistory | null = null;
     let position = 600;

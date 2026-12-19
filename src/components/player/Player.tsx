@@ -132,7 +132,9 @@ import {
   shouldReleaseRebufferHold,
   hasSourceSwitchTimedOut,
   shouldEnterMediaBuffering,
+  shouldRecoverFromStall,
 } from "../../lib/mediaBuffering";
+import { dashRecoverySettings } from "../../lib/dashSetup";
 import {
   canAutoHidePlayerChrome,
   PLAYER_CHROME_HIDE_DELAY_MS,
@@ -427,6 +429,7 @@ export const Player: React.FC<PlayerProps> = ({
   const rebufferHoldSinceRef = useRef<number | null>(null);
   // Stall watchdog / source-fallback bookkeeping.
   const waitingSinceRef = useRef<number | null>(null);
+  const lastFragmentProgressAtRef = useRef<number | null>(null);
   const stallCountRef = useRef(0);
   const retrySourceFiredRef = useRef(false);
   const playbackStartAtRef = useRef<number | null>(null);
@@ -915,7 +918,7 @@ export const Player: React.FC<PlayerProps> = ({
         qualitySwitchSnapshotRef.current = null;
       }
       setPendingQualitySwitch(null);
-    }, 8000);
+    }, 15000);
 
     try {
       player.updateSettings({
@@ -1250,28 +1253,34 @@ export const Player: React.FC<PlayerProps> = ({
       const video = videoRef.current;
       if (!video || isScrubbing) return;
 
-      const sinceSeek = lastSeekAtRef.current ? Date.now() - lastSeekAtRef.current : Infinity;
-      if (sinceSeek < 12000) return;
-
+      const now = Date.now();
+      const sinceSeekMs = lastSeekAtRef.current ? now - lastSeekAtRef.current : Infinity;
       const bufferedAhead = bufferedAheadSeconds(video.buffered, video.currentTime);
-
       const waitingSince = waitingSinceRef.current;
-      // Startup gets a much longer leash than a mid-playback stall: live
-      // manifests + init + first segments arrive through the loopback proxy
-      // (one TCP connection per request) and can take well over 12s before
-      // the first frame without anything being wrong.
       const started = playbackStartAtRef.current !== null;
-      const stallThresholdMs = started ? 12000 : 45000;
-      const stalledLongEnough = waitingSince !== null && Date.now() - waitingSince > stallThresholdMs;
+      const recover = shouldRecoverFromStall({
+        started,
+        waitingMs: waitingSince === null ? null : now - waitingSince,
+        sinceSeekMs,
+        bufferedAheadSeconds: bufferedAhead,
+        readyState: video.readyState,
+        desiredPlaying: desiredPlayingRef.current,
+        ended: video.ended,
+        sourceSwitching: sourceSwitchingRef.current,
+        lastFragmentProgressMs:
+          lastFragmentProgressAtRef.current === null
+            ? null
+            : now - lastFragmentProgressAtRef.current,
+      });
 
-      if (stalledLongEnough && bufferedAhead < 0.5 && video.readyState < 3) {
+      if (recover) {
         logPlayerEventRef.current("source-watchdog-trip", {
           bufferedAhead,
-          waitedMs: waitingSince ? Date.now() - waitingSince : 0,
+          waitedMs: waitingSince ? now - waitingSince : 0,
           stallCount: stallCountRef.current,
           phase: started ? "playback" : "startup",
         });
-        waitingSinceRef.current = Date.now();
+        waitingSinceRef.current = now;
         fireRetrySourceRef.current("buffering-stall");
       }
     }, 1000);
@@ -1872,6 +1881,7 @@ export const Player: React.FC<PlayerProps> = ({
         // dash.js otherwise keeps these in localStorage, which every profile shares.
         lastBitrateCachingInfo: { enabled: false },
         lastMediaSettingsCachingInfo: { enabled: false },
+        ...dashRecoverySettings,
         abr: {
           autoSwitchBitrate: {
             video: false,
@@ -2050,7 +2060,11 @@ export const Player: React.FC<PlayerProps> = ({
       noteActiveRepresentationRef.current(player.getCurrentRepresentationForType("video"));
     };
 
+    const onFragmentLoadingProgress = () => {
+      lastFragmentProgressAtRef.current = Date.now();
+    };
     const onFragmentLoadingCompleted = (event: unknown) => {
+      lastFragmentProgressAtRef.current = Date.now();
       recordVideoSegmentSpeed(event);
       // The Auto ceiling follows the evidence: each landed segment refreshes
       // the smoothed throughput it is derived from. A manual lock is never
@@ -2061,6 +2075,7 @@ export const Player: React.FC<PlayerProps> = ({
       });
     };
     player.on(dashEvents.MANIFEST_LOADED, onManifestLoaded);
+    player.on(dashEvents.FRAGMENT_LOADING_PROGRESS, onFragmentLoadingProgress);
     player.on(dashEvents.FRAGMENT_LOADING_COMPLETED, onFragmentLoadingCompleted);
     player.on(dashEvents.PLAYBACK_WAITING, onPlaybackWaiting);
     player.on(dashEvents.BUFFER_LEVEL_STATE_CHANGED, onBufferStateChanged);
@@ -2080,6 +2095,7 @@ export const Player: React.FC<PlayerProps> = ({
     return () => {
       dashReadyRef.current = false;
       player.off(dashEvents.MANIFEST_LOADED, onManifestLoaded);
+      player.off(dashEvents.FRAGMENT_LOADING_PROGRESS, onFragmentLoadingProgress);
       player.off(dashEvents.FRAGMENT_LOADING_COMPLETED, onFragmentLoadingCompleted);
       player.off(dashEvents.PLAYBACK_WAITING, onPlaybackWaiting);
       player.off(dashEvents.BUFFER_LEVEL_STATE_CHANGED, onBufferStateChanged);

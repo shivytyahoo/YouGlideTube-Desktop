@@ -34,7 +34,12 @@ export function shouldAutoReResolve(history: ReResolveHistory | null, attempt: R
   // A source that never started is more likely the mode's fault than the links'.
   if (!attempt.sourcePlayed && attempt.hasNextSource) return false;
   if (!history || history.videoId !== attempt.videoId) return true;
-  return history.count < MAX_AUTO_RERESOLVES && attempt.position >= history.position + RERESOLVE_SPACING_SECONDS;
+  if (history.count >= MAX_AUTO_RERESOLVES) return false;
+  // A recovery whose replacement never played did not carry playback anywhere,
+  // so the spacing rule must not strand it at the same position: one more
+  // fresh resolve (on the full ladder) comes before any error surface.
+  if (!attempt.sourcePlayed) return true;
+  return attempt.position >= history.position + RERESOLVE_SPACING_SECONDS;
 }
 
 export function recordAutoReResolve(history: ReResolveHistory | null, videoId: string, position: number): ReResolveHistory {

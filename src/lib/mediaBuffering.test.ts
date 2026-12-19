@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_REBUFFER_HOLD_MS,
+  PLAYBACK_STALL_RECOVERY_MS,
+  SEEK_STALL_GRACE_MS,
   SOURCE_SWITCH_TIMEOUT_MS,
+  STARTUP_STALL_RECOVERY_MS,
   bufferedAheadSeconds,
   hasMediaPlaybackProgressed,
   hasSourceSwitchTimedOut,
   shouldEnterMediaBuffering,
+  shouldRecoverFromStall,
   shouldReleaseRebufferHold,
   type MediaBufferingSnapshot,
 } from "./mediaBuffering";
@@ -61,7 +65,7 @@ describe("hasMediaPlaybackProgressed", () => {
 });
 
 describe("hasSourceSwitchTimedOut", () => {
-  it("gives a source that never answers 30 seconds", () => {
+  it("gives a source that never answers 12 seconds", () => {
     expect(hasSourceSwitchTimedOut(0, SOURCE_SWITCH_TIMEOUT_MS - 1, 0)).toBe(false);
     expect(hasSourceSwitchTimedOut(0, SOURCE_SWITCH_TIMEOUT_MS, 0)).toBe(true);
   });
@@ -69,6 +73,43 @@ describe("hasSourceSwitchTimedOut", () => {
   it("keeps waiting on a source that has answered", () => {
     expect(hasSourceSwitchTimedOut(0, SOURCE_SWITCH_TIMEOUT_MS * 2, 1)).toBe(false);
     expect(hasSourceSwitchTimedOut(0, SOURCE_SWITCH_TIMEOUT_MS * 2, 4)).toBe(false);
+  });
+});
+
+describe("shouldRecoverFromStall", () => {
+  const starved = {
+    started: true,
+    waitingMs: PLAYBACK_STALL_RECOVERY_MS + 1,
+    sinceSeekMs: SEEK_STALL_GRACE_MS,
+    bufferedAheadSeconds: 0,
+    readyState: 2,
+    desiredPlaying: true,
+    ended: false,
+    sourceSwitching: false,
+  };
+
+  it("recovers a playing video starved past the threshold", () => {
+    expect(shouldRecoverFromStall(starved)).toBe(true);
+    expect(shouldRecoverFromStall({ ...starved, waitingMs: PLAYBACK_STALL_RECOVERY_MS })).toBe(false);
+  });
+
+  it("gives startup a longer leash than mid-playback", () => {
+    expect(shouldRecoverFromStall({ ...starved, started: false })).toBe(false);
+    expect(
+      shouldRecoverFromStall({ ...starved, started: false, waitingMs: STARTUP_STALL_RECOVERY_MS + 1 }),
+    ).toBe(true);
+  });
+
+  it("never fires on a pause, a seek, a swap, or media still ahead", () => {
+    expect(shouldRecoverFromStall({ ...starved, desiredPlaying: false })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, sinceSeekMs: SEEK_STALL_GRACE_MS - 1 })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, sourceSwitching: true })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, bufferedAheadSeconds: 2 })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, readyState: 3 })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, waitingMs: null })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, ended: true })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, lastFragmentProgressMs: 1_000 })).toBe(false);
+    expect(shouldRecoverFromStall({ ...starved, lastFragmentProgressMs: 6_000 })).toBe(true);
   });
 });
 

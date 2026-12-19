@@ -10,6 +10,29 @@ export function dashProxyPrefix(dashUrl: string): string | null {
 type DashSettings = Parameters<dashjs.MediaPlayerClass["updateSettings"]>[0];
 
 /**
+ * Segment recovery shared by every DASH player. The proxy swaps a dead or
+ * refusing edge inside the segment request, which can take a fresh resolve;
+ * the fragment timeout must outlast that swap instead of aborting it, and a
+ * retry after a fast 502 should not sit out a full second. Cached init
+ * segments make a repeat quality pick across codec sets start on the media
+ * segment instead of refetching the init first.
+ */
+export const dashRecoverySettings = {
+  cacheInitSegments: true,
+  fragmentRequestTimeout: 30_000,
+  retryIntervals: {
+    MediaSegment: 500,
+    InitializationSegment: 500,
+    IndexSegment: 500,
+  },
+  retryAttempts: {
+    MediaSegment: 3,
+    InitializationSegment: 3,
+    IndexSegment: 3,
+  },
+} as const;
+
+/**
  * A dash.js player whose segment requests go through the same local proxy as its manifest,
  * for the lightweight players (Shorts, card previews). Call `initialize` on it to start.
  */
@@ -33,6 +56,7 @@ export function createProxiedDashPlayer(dashUrl: string, streaming: NonNullable<
       // dash.js otherwise keeps these in localStorage, which every profile shares.
       lastBitrateCachingInfo: { enabled: false },
       lastMediaSettingsCachingInfo: { enabled: false },
+      ...dashRecoverySettings,
       ...streaming,
     },
   });

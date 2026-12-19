@@ -1,11 +1,14 @@
 # Changelog
 
-## 1.0.7 (Stable) — 2026-12-18
+## 1.0.7 (Stable) — 2026-12-19
 
 A full-audit stable release: every feature and setting checked, playback aligned with the mobile app.
 
 - Playback is smooth like the phone now: Auto starts at a rung that plays instantly and climbs on real evidence, instead of opening at the heaviest stream because a burst segment made the connection look ten times faster than it is. Seeking no longer freezes the video for seconds after the picture is already back.
 - The quality you pick applies immediately: pick 1080p, 1440p, 4K or 8K and the video climbs onto it right away, with the audio playing through the switch, instead of waiting for the buffered cushion to play out. Seeking backwards right after picking a quality no longer fights you.
+- A video no longer freezes when a stream server stops answering mid-play: the dead server is spotted in seconds and the same file continues from another server at the exact byte, so the buffered cushion, your position and your chosen quality all survive. If that cannot heal it, the player re-resolves on the full ladder by itself and resumes where it stopped instead of sitting on a frozen frame.
+- Picking 4K or 8K climbs on faster: large segments are fetched in slices instead of one paced range the player could not use until it had all landed, and switching across codec sets no longer refetches what it already has. The audio keeps playing through the switch.
+- Shorts quality picks from another codec set apply now instead of being silently dropped.
 - Picture-in-picture is fixed: the pop-out no longer times out silent, parks itself, or gets killed by a stale close click landing inside the next handoff. It opens with the stream the main window already resolved, takes over once it truly holds a cushion, and returns without the long wait.
 - Playback uses the same method as the mobile app now: the lightest stream at every height (AV1 before VP9 before H.264 where the machine can decode it), segment fetching over one kept-alive connection with the range in the URL, a real buffer cushion, and refused streams swapped silently - so videos start fast and keep playing without buffering, exactly like the phone.
 - Default quality is Auto now, and Auto climbs only as far as the measured connection and the player size honestly allow, instead of jumping to 4K in a small window or sitting locked at 1080p forever. A quality you pick yourself still stays exactly where you put it, even through a stall, a retry or a playback-method change.

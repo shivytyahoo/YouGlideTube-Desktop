@@ -87,6 +87,13 @@ fn client_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
+fn host_of(url: &str) -> Option<String> {
+    reqwest::Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(|host| host.to_ascii_lowercase())
+}
+
 #[derive(Default)]
 struct VideoSwaps {
     /// Held while this video's links are being resolved, so the audio and video requests that
@@ -108,24 +115,51 @@ impl RefusedStreamSwapper {
         let _ = self.resolver.set(resolver);
     }
 
-    /// The link that now serves `url`'s file, when an earlier refusal swapped it.
+    /// The link that now serves `url`'s file, when an earlier failure swapped it.
     #[must_use]
     pub fn current(&self, video_id: &str, url: &str) -> Option<StreamLink> {
+        self.current_avoiding_host(video_id, url, None)
+    }
+
+    fn current_avoiding_host(
+        &self,
+        video_id: &str,
+        url: &str,
+        avoid_host: Option<&str>,
+    ) -> Option<StreamLink> {
         let file = LinkFile::of(url)?;
         let videos = self.videos.lock().ok()?;
         let (length, link) = videos.get(video_id)?.links.get(&file.key)?;
-        (file.same_length(*length) && link.url != url).then(|| link.clone())
+        let host_is_usable =
+            avoid_host.is_none_or(|host| host_of(&link.url).as_deref() != Some(host));
+        (file.same_length(*length) && link.url != url && host_is_usable).then(|| link.clone())
     }
 
     /// A link to the same file as the refused `url` from a fresh resolve, or `None` when there is
     /// none, which leaves the refusal to the player.
     pub async fn replace(&self, video_id: &str, url: &str) -> Option<StreamLink> {
+        self.replace_inner(video_id, url, None).await
+    }
+
+    /// A link to the same file as `url` from a fresh resolve on a different
+    /// host. A transport failure is about the edge that stopped answering, so
+    /// a fresh signed link back to that same host is not a recovery.
+    pub async fn replace_avoiding_host(&self, video_id: &str, url: &str) -> Option<StreamLink> {
+        self.replace_inner(video_id, url, host_of(url)).await
+    }
+
+    async fn replace_inner(
+        &self,
+        video_id: &str,
+        url: &str,
+        avoid_host: Option<String>,
+    ) -> Option<StreamLink> {
         let refused = LinkFile::of(url)?;
         let resolver = self.resolver.get()?.clone();
         let resolving = self.video(video_id, |video| video.resolving.clone())?;
         let _resolving = resolving.lock().await;
         // The other track's request may have swapped this file while this one waited.
-        if let Some(link) = self.current(video_id, url) {
+        if let Some(link) = self.current_avoiding_host(video_id, url, avoid_host.as_deref()) {
             return Some(link);
         }
         let allowed = self.video(video_id, |video| {
@@ -134,7 +168,7 @@ impl RefusedStreamSwapper {
                 if !std::mem::replace(&mut video.gave_up, true) {
                     warn!(
                         video_id,
-                        "googlevideo keeps refusing this video's links; leaving it to the player"
+                        "googlevideo links for this video keep failing; leaving it to the player"
                     );
                 }
                 return false;
@@ -151,33 +185,44 @@ impl RefusedStreamSwapper {
             .ok()
             .flatten()
             .unwrap_or_default();
+        let usable = |link: &StreamLink| {
+            avoid_host
+                .as_deref()
+                .is_none_or(|host| host_of(&link.url).as_deref() != Some(host))
+        };
         let twin = links.iter().any(|link| {
-            LinkFile::of(&link.url)
-                .is_some_and(|file| file.key == refused.key && refused.same_length(file.length))
+            usable(link)
+                && LinkFile::of(&link.url)
+                    .is_some_and(|file| file.key == refused.key && refused.same_length(file.length))
         });
         if !twin {
             warn!(
                 video_id,
                 itag = %refused.key.itag,
                 from = %client_of(url),
-                "googlevideo refused a link and no client serves the same file; leaving it to the player"
+                "googlevideo link failed and no other client serves the same file; leaving it to the player"
             );
             return None;
         }
         self.video(video_id, |video| {
             for link in links {
+                // Never cache a link back to a host that just stopped
+                // answering; the other track would be sent straight to it.
+                if !usable(&link) {
+                    continue;
+                }
                 if let Some(file) = LinkFile::of(&link.url) {
                     video.links.insert(file.key, (file.length, link));
                 }
             }
         })?;
-        let link = self.current(video_id, url)?;
+        let link = self.current_avoiding_host(video_id, url, avoid_host.as_deref())?;
         info!(
             video_id,
             itag = %refused.key.itag,
             from = %client_of(url),
             to = %client_of(&link.url),
-            "googlevideo refused a link; continuing on the same file from another client"
+            "googlevideo link failed; continuing on the same file from another client"
         );
         Some(link)
     }
@@ -199,6 +244,12 @@ mod tests {
     fn link(client: &str, itag: u32, lmt: u64, clen: u64) -> String {
         format!(
             "https://rr1.googlevideo.com/videoplayback?c={client}&itag={itag}&lmt={lmt}&clen={clen}"
+        )
+    }
+
+    fn host_link(host: &str, client: &str, itag: u32, lmt: u64, clen: u64) -> String {
+        format!(
+            "https://{host}.googlevideo.com/videoplayback?c={client}&itag={itag}&lmt={lmt}&clen={clen}"
         )
     }
 
@@ -275,6 +326,26 @@ mod tests {
         // The same answer again has no other link, so the replacement's own refusal resolves anew.
         assert!(swapper.replace("vid", &first.url).await.is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_host_is_never_the_replacement() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let dead = host_link("rr-dead", "VISIONOS", 313, 7, 900);
+        let same_host = host_link("rr-dead", "TVHTML5", 313, 7, 900);
+        let other_host = host_link("rr-open", "TVHTML5", 313, 7, 900);
+        let swapper = swapper(vec![same_host, other_host.clone()], calls);
+        let twin = swapper.replace_avoiding_host("vid", &dead).await.unwrap();
+        assert_eq!(twin.url, other_host);
+    }
+
+    #[tokio::test]
+    async fn only_a_same_host_twin_leaves_an_unreachable_link_to_the_player() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let dead = host_link("rr-dead", "VISIONOS", 313, 7, 900);
+        let swapper = swapper(vec![host_link("rr-dead", "TVHTML5", 313, 7, 900)], calls);
+        assert!(swapper.replace_avoiding_host("vid", &dead).await.is_none());
+        assert!(swapper.current("vid", &dead).is_none());
     }
 
     #[tokio::test]

@@ -65,12 +65,22 @@ const MAX_UPSTREAM_RECOVERIES: u32 = 6;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const LOCAL_FILE_CHUNK_BYTES: usize = 256 * 1024;
 const IMAGE_UPSTREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// A media edge that has not accepted a connection in this long is treated as
+/// dead and swapped, instead of holding a segment for the old ten seconds and
+/// then handing the player a 502 to retry against the same host.
+const UPSTREAM_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Large media ranges are fetched upstream in slices of this size. A single
+/// 2160p/4320p segment range is paced by the edge well below the link speed,
+/// and the player cannot append any of it until the whole segment lands, so
+/// a quality pick sat waiting on one throttled range. Fresh slices each get
+/// the edge's opening burst; the player still receives one exact segment.
+const MEDIA_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 // How long a video or audio body may go without a byte before the relay treats
 // the connection as dead and resumes from the next byte. Scoped to media: a live
 // HLS playlist can legitimately take longer than this on a congested link, and
 // failing it stops the live stream.
 #[cfg(not(test))]
-const MEDIA_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const MEDIA_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 #[cfg(test)]
 const MEDIA_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
 
@@ -553,7 +563,7 @@ pub async fn start_proxy_server(manager: StreamingManager, std_listener: std::ne
             .map_or_else(|_| "an unknown port".to_string(), |addr| addr.to_string())
     );
     let client = crate::api::app_proxy::with_app_network(reqwest::Client::builder())
-        .connect_timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
         .no_gzip()
         .no_brotli()
         .no_deflate()
@@ -1029,6 +1039,19 @@ async fn on_refused(
     manager.swapper.replace(video_id, url).await
 }
 
+/// Notes that the host serving `url` stopped answering and finds the same
+/// file on another host. The client is benched briefly first, so the fresh
+/// resolve does not simply mint another link back to the dead edge.
+async fn on_unreachable(
+    manager: &StreamingManager,
+    session: &StreamSession,
+    url: &str,
+) -> Option<StreamLink> {
+    crate::api::innertube::core::gate_tracker::record_unreachable_url(url);
+    let video_id = session.video_id.as_deref()?;
+    manager.swapper.replace_avoiding_host(video_id, url).await
+}
+
 /// A bounded segment range as googlevideo's `range` query parameter, the
 /// mobile player's segment method: the range rides in the URL, so the
 /// upstream connection stays reusable and no Range header is sent. Only
@@ -1141,22 +1164,36 @@ async fn relay_remote(
     // the body would only be delimited by closing the socket.
     let mut downstream_chunked = false;
     let mut last_clean_finish;
+    // The exact segment the player asked for, however many upstream slices
+    // it is fetched in.
+    let downstream_length = range_end.map(|end| end.saturating_sub(range_start) + 1);
 
     loop {
         let effective_start = range_start + bytes_relayed;
         let needs_range = client_range.is_some() || bytes_relayed > 0;
+        let is_image = session.content_type.starts_with("image/");
+        let stall_guarded = session.content_type.starts_with("video/")
+            || session.content_type.starts_with("audio/");
+        // One upstream slice of the segment (see MEDIA_RANGE_CHUNK_BYTES).
+        let chunk_end = range_end.map(|end| {
+            if stall_guarded && end.saturating_sub(effective_start) + 1 > MEDIA_RANGE_CHUNK_BYTES {
+                effective_start + MEDIA_RANGE_CHUNK_BYTES - 1
+            } else {
+                end
+            }
+        });
         // A bounded segment range rides in the googlevideo URL itself, with
         // no Range header; open-ended and non-googlevideo ranges keep the
         // header. The refused-stream swapper above still owns target_url,
         // so a swapped link gets the same range treatment on the next pass.
-        let upstream_range_url = match (needs_range, range_end) {
+        let upstream_range_url = match (needs_range, chunk_end) {
             (true, Some(end)) => range_in_url(&target_url, effective_start, end),
             _ => None,
         };
         let range_header = if upstream_range_url.is_some() {
             None
         } else if needs_range {
-            match range_end {
+            match chunk_end {
                 Some(end) => Some(format!("bytes={effective_start}-{end}")),
                 None => Some(format!("bytes={effective_start}-")),
             }
@@ -1164,9 +1201,6 @@ async fn relay_remote(
             None
         };
 
-        let is_image = session.content_type.starts_with("image/");
-        let stall_guarded = session.content_type.starts_with("video/")
-            || session.content_type.starts_with("audio/");
         let mut req = client
             .get(upstream_range_url.as_deref().unwrap_or(&target_url))
             .header("User-Agent", &upstream_user_agent)
@@ -1217,6 +1251,19 @@ async fn relay_remote(
         let response = match req.send().await {
             Ok(res) => res,
             Err(e) => {
+                // A dead edge is a swap, not a 502 for the player to retry
+                // against the same host: reopen this exact byte range on the
+                // identical file from another host, cushion untouched.
+                if stall_guarded
+                    && (e.is_connect() || e.is_timeout())
+                    && attempt < max_recoveries
+                    && let Some(link) = on_unreachable(manager, session, &target_url).await
+                {
+                    attempt += 1;
+                    (target_url, upstream_user_agent, swapped_at) =
+                        (link.url, link.user_agent, Some(link.issued_at));
+                    continue;
+                }
                 if headers_written {
                     warn!(error = ?e.without_url(), attempt, "Upstream re-request failed after partial relay");
                     attempt += 1;
@@ -1240,10 +1287,21 @@ async fn relay_remote(
         };
 
         let status = response.status();
+        if stall_guarded && matches!(status.as_u16(), 401 | 403) {
+            if let Some(link) = on_refused(manager, session, &target_url, swapped_at).await {
+                (target_url, upstream_user_agent, swapped_at) =
+                    (link.url, link.user_agent, Some(link.issued_at));
+                continue;
+            }
+        }
+        // A rate-limited or failing edge is the same class as a dead one:
+        // the identical file from another host, at the same byte.
         if stall_guarded
-            && matches!(status.as_u16(), 401 | 403)
-            && let Some(link) = on_refused(manager, session, &target_url, swapped_at).await
+            && matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504)
+            && attempt < max_recoveries
+            && let Some(link) = on_unreachable(manager, session, &target_url).await
         {
+            attempt += 1;
             (target_url, upstream_user_agent, swapped_at) =
                 (link.url, link.user_agent, Some(link.issued_at));
             continue;
@@ -1258,7 +1316,7 @@ async fn relay_remote(
             .get("Content-Length")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok());
-        let synthesized_range = match (upstream_range_url.is_some(), status.as_u16(), range_end) {
+        let synthesized_range = match (upstream_range_url.is_some(), status.as_u16(), chunk_end) {
             (true, 200, Some(end))
                 if upstream_content_length == Some(end - effective_start + 1) =>
             {
@@ -1274,9 +1332,9 @@ async fn relay_remote(
             status.as_u16()
         };
         if headers_written {
-            let end = (content_length_value > 0)
-                .then(|| range_start + content_length_value as u64 - 1)
-                .or(range_end);
+            let end = chunk_end.or_else(|| {
+                (content_length_value > 0).then(|| range_start + content_length_value as u64 - 1)
+            });
             let content_range = response
                 .headers()
                 .get("Content-Range")
@@ -1323,19 +1381,32 @@ async fn relay_remote(
                 .to_string();
             // Live HLS playlists/segments arrive chunked (no Content-Length); reqwest decodes
             // the framing, so the length is unknown to us here.
-            let content_length_header = headers
+            let mut content_length_header = headers
                 .get("Content-Length")
                 .and_then(|h| h.to_str().ok())
                 .map(ToOwned::to_owned);
-            content_length_value = content_length_header
-                .as_deref()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(0);
             content_range_value = headers
                 .get("Content-Range")
                 .and_then(|h| h.to_str().ok())
                 .map(ToOwned::to_owned)
                 .or_else(|| synthesized_range.clone());
+            // Fetched in upstream slices, promised downstream as the one
+            // exact segment the player asked for.
+            let planned_chunks = stall_guarded
+                && downstream_length.is_some_and(|length| length > MEDIA_RANGE_CHUNK_BYTES);
+            if planned_chunks && status.is_success() && client_range.is_some() {
+                status_code_value = 206;
+                reason_value = "Partial Content".to_string();
+                content_length_header = downstream_length.map(|length| length.to_string());
+                let total = url_content_length(&target_url)
+                    .map_or_else(|| "*".to_string(), |total| total.to_string());
+                content_range_value =
+                    range_end.map(|end| format!("bytes {range_start}-{end}/{total}"));
+            }
+            content_length_value = content_length_header
+                .as_deref()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0);
             accept_ranges_value = headers
                 .get("Accept-Ranges")
                 .and_then(|h| h.to_str().ok())
@@ -1364,7 +1435,7 @@ async fn relay_remote(
                 && effective_status != 304;
             let mut response_headers = format!(
                 "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
-                effective_status, reason_value, content_type_value,
+                status_code_value, reason_value, content_type_value,
             );
             if let Some(ref content_length) = content_length_header {
                 response_headers.push_str(&format!("Content-Length: {content_length}\r\n"));
@@ -1412,6 +1483,7 @@ async fn relay_remote(
         }
 
         // Stream the body; on a clean finish we break, recover on a reset.
+        let bytes_before_slice = bytes_relayed;
         let mut stream = response.bytes_stream();
         let mut clean_finish = true;
         loop {
@@ -1430,6 +1502,17 @@ async fn relay_remote(
             let Some(chunk_result) = next else { break };
             match chunk_result {
                 Ok(chunk) => {
+                    // Never relay past the segment the player asked for,
+                    // even if an upstream slice ignored its range.
+                    let chunk = match downstream_length {
+                        Some(limit) if bytes_relayed + chunk.len() as u64 > limit => {
+                            chunk.slice(..limit.saturating_sub(bytes_relayed) as usize)
+                        }
+                        _ => chunk,
+                    };
+                    if chunk.is_empty() {
+                        break;
+                    }
                     if let Some(body) = cached_body.as_mut() {
                         if body.len() + chunk.len() <= MAX_CACHED_RESPONSE_BYTES {
                             body.extend_from_slice(&chunk);
@@ -1474,6 +1557,16 @@ async fn relay_remote(
             break;
         }
 
+        // A finished upstream slice is not a recovery: fetch the next
+        // slice of the same segment straight away.
+        if clean_finish
+            && bytes_relayed > bytes_before_slice
+            && chunk_end.is_some_and(|end| range_end.is_some_and(|full| end < full))
+            && downstream_length.is_some_and(|length| bytes_relayed < length)
+        {
+            continue;
+        }
+
         attempt += 1;
         if attempt > max_recoveries {
             warn!("Giving up upstream recovery after {attempt} attempts");
@@ -1481,6 +1574,14 @@ async fn relay_remote(
         }
         if content_length_value > 0 && bytes_relayed as usize >= content_length_value {
             break;
+        }
+        // A body that stalled, reset or ended short is not retried against
+        // the same edge first: the identical file resumes at the next byte
+        // from another host, so the player's cushion survives.
+        if stall_guarded && let Some(link) = on_unreachable(manager, session, &target_url).await {
+            (target_url, upstream_user_agent, swapped_at) =
+                (link.url, link.user_agent, Some(link.issued_at));
+            continue;
         }
         tokio::time::sleep(std::time::Duration::from_millis(150 * u64::from(attempt))).await;
     }
@@ -2097,12 +2198,26 @@ mod range_recovery_tests {
     }
 
     async fn relay_once(manager: &StreamingManager, session: &StreamSession, url: &str) -> Vec<u8> {
+        relay_range(manager, session, url, "bytes=0-5").await
+    }
+
+    async fn relay_range(
+        manager: &StreamingManager,
+        session: &StreamSession,
+        url: &str,
+        range: &str,
+    ) -> Vec<u8> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut downstream = TcpStream::connect(listener.local_addr().unwrap())
             .await
             .unwrap();
         let (mut socket, _) = listener.accept().await.unwrap();
-        let (manager, session, url) = (manager.clone(), session.clone(), url.to_string());
+        let (manager, session, url, range) = (
+            manager.clone(),
+            session.clone(),
+            url.to_string(),
+            range.to_string(),
+        );
         let relay = tokio::spawn(async move {
             relay_remote(
                 &mut socket,
@@ -2110,7 +2225,7 @@ mod range_recovery_tests {
                 &manager,
                 &session,
                 &url,
-                Some("bytes=0-5"),
+                Some(&range),
                 "/stream/test",
                 false,
                 false,
@@ -2164,6 +2279,131 @@ mod range_recovery_tests {
         seen.lock().unwrap().clear();
         assert_eq!(relay_once(&manager, &session, &walled).await, b"abcdef");
         assert_eq!(*seen.lock().unwrap(), ["/open bytes=0-5 tv"]);
+    }
+
+    #[tokio::test]
+    async fn a_large_segment_is_fetched_in_slices_and_relayed_exactly() {
+        let total = (super::MEDIA_RANGE_CHUNK_BYTES * 2 + 123) as usize;
+        let body: Vec<u8> = (0..total).map(|index| (index % 251) as u8).collect();
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/media?c=VISIONOS&itag=313&lmt=7&clen={total}",
+            upstream.local_addr().unwrap()
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let served = body.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = upstream.accept().await else {
+                    return;
+                };
+                let mut request = Vec::new();
+                while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+                    let mut bytes = [0; 1024];
+                    let count = socket.read(&mut bytes).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&bytes[..count]);
+                }
+                let request = String::from_utf8_lossy(&request).to_lowercase();
+                let range = request
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range:"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                log.lock().unwrap().push(range.clone());
+                let (start, end) = range
+                    .trim_start_matches("bytes=")
+                    .split_once('-')
+                    .map(|(start, end)| {
+                        (
+                            start.parse::<usize>().unwrap(),
+                            end.parse::<usize>().unwrap(),
+                        )
+                    })
+                    .unwrap();
+                let slice = &served[start..=end];
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{total}\r\nConnection: close\r\n\r\n",
+                    slice.len()
+                );
+                socket.write_all(head.as_bytes()).await.unwrap();
+                socket.write_all(slice).await.unwrap();
+            }
+        });
+
+        let (manager, _) = StreamingManager::new();
+        let session = StreamSession {
+            kind: StreamSessionKind::Remote {
+                remote_url: url.clone(),
+            },
+            content_type: "video/webm".into(),
+            registered_at: 0,
+            expires_at: u64::MAX,
+            user_agent: "vision".into(),
+            video_id: Some("vid".into()),
+        };
+        let received =
+            relay_range(&manager, &session, &url, &format!("bytes=0-{}", total - 1)).await;
+        assert_eq!(received, body);
+        let chunk = super::MEDIA_RANGE_CHUNK_BYTES;
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                format!("bytes=0-{}", chunk - 1),
+                format!("bytes={chunk}-{}", chunk * 2 - 1),
+                format!("bytes={}-{}", chunk * 2, total - 1),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dead_host_continues_on_the_same_file_from_another_host() {
+        // A port with nothing listening: the connect fails the way the dead
+        // googlevideo edge failed, before any response headers.
+        let dead_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+        let dead = format!("http://127.0.0.1:{dead_port}/media?c=VISIONOS&itag=313&lmt=7&clen=6");
+
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = format!(
+            "http://localhost:{}/open?c=TVHTML5&itag=313&lmt=7&clen=6",
+            upstream.local_addr().unwrap().port()
+        );
+        tokio::spawn(async move {
+            let (mut socket, _) = upstream.accept().await.unwrap();
+            let mut request = [0; 2048];
+            let _ = socket.read(&mut request).await.unwrap();
+            socket
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Length: 6\r\nContent-Range: bytes 0-5/6\r\nConnection: close\r\n\r\nabcdef",
+                )
+                .await
+                .unwrap();
+        });
+
+        let (manager, _) = StreamingManager::new();
+        manager.set_link_resolver(Arc::new(move |video_id| {
+            assert_eq!(video_id, "vid");
+            let links = vec![StreamLink::new(open.clone(), "tv".into())];
+            Box::pin(async move { Some(links) })
+        }));
+        let session = StreamSession {
+            kind: StreamSessionKind::Remote {
+                remote_url: dead.clone(),
+            },
+            content_type: "video/webm".into(),
+            registered_at: 0,
+            expires_at: u64::MAX,
+            user_agent: "vision".into(),
+            video_id: Some("vid".into()),
+        };
+
+        assert_eq!(relay_once(&manager, &session, &dead).await, b"abcdef");
     }
 
     #[tokio::test]

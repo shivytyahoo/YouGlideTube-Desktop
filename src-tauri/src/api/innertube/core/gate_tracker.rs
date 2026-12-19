@@ -13,6 +13,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const GATE_TTL: Duration = Duration::from_mins(30);
 
+/// A googlevideo host that stops accepting connections is usually one bad
+/// edge, not a verdict on the client that minted the link. Bench that client
+/// only long enough for fresh links to come from another edge.
+const UNREACHABLE_TTL: Duration = Duration::from_mins(5);
+
 /// googlevideo ties a link to the viewer's IP, so a VPN or network change gets
 /// every older link refused, including those of the one client that lasts. Only
 /// a link refused this soon after it was issued says something about its client.
@@ -86,10 +91,37 @@ pub fn record_refused_url(url: &str, link_age: Duration) {
     }
 }
 
+/// Remember that the host serving `url` could not be reached. This is not a
+/// refusal and says nothing about the visitor identity, so it never asks for
+/// a new identity; it only makes the next fresh resolve try another client
+/// first instead of minting another link to the same dead edge.
+pub fn record_unreachable_url(url: &str) {
+    let Some(client) = query_value(url, "c") else {
+        return;
+    };
+    tracing::info!(
+        client = %client,
+        "googlevideo host unreachable; trying this client last for a while"
+    );
+    gate_for(&client, UNREACHABLE_TTL);
+}
+
 /// Puts `client` last in every ladder for a while.
 pub fn gate(client: &str) {
+    gate_for(client, GATE_TTL);
+}
+
+fn gate_for(client: &str, ttl: Duration) {
     if let Ok(mut gates) = gates().lock() {
-        gates.insert(client.to_ascii_uppercase(), Instant::now() + GATE_TTL);
+        let until = Instant::now() + ttl;
+        gates
+            .entry(client.to_ascii_uppercase())
+            .and_modify(|current| {
+                if *current < until {
+                    *current = until;
+                }
+            })
+            .or_insert(until);
     }
 }
 
@@ -209,6 +241,16 @@ mod tests {
         assert!(is_gated("IOS_PRODUCER"));
         assert!(take_identity_walled());
         assert!(!take_identity_walled());
+    }
+
+    #[test]
+    fn an_unreachable_host_benches_its_client_without_walling_the_identity() {
+        let _turn = serial();
+        clear();
+        record_unreachable_url("https://rr1.googlevideo.com/videoplayback?expire=10000&c=VISIONOS");
+        assert!(is_gated("VISIONOS"));
+        assert!(!take_identity_walled());
+        clear();
     }
 
     #[test]

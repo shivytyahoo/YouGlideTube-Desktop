@@ -290,10 +290,10 @@ export function ShortVideoSurface({
         },
       });
       if (!auto && selectedVariantId) {
-        const representations = player.getRepresentationsByType?.("video") ?? [];
-        if (representations.some((representation) => representation.id === selectedVariantId)) {
-          player.setRepresentationForTypeById("video", selectedVariantId, true);
-        }
+        // dash.js resolves the id across every adaptation set; its own
+        // representation list only covers the set already playing, so
+        // checking that list silently dropped a pick from another codec set.
+        player.setRepresentationForTypeById("video", selectedVariantId, true);
       }
       const audioTracksForDash = player.getTracksFor?.("audio") ?? [];
       const chosenAudio = chooseDashAudioTrack(

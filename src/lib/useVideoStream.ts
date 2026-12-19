@@ -405,7 +405,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
   // the position handed to the current source until that source has played.
   const lastPlayedTimeRef = useRef(0);
   const pendingResumeRef = useRef<number | null>(null);
-  const hardRetryRef = useRef<() => void>(() => undefined);
+  const hardRetryRef = useRef<(methodOverride?: string) => void>(() => undefined);
   // While fresh links resolve, the old source's failures are expected; switching
   // modes on them would load the links the retry is replacing.
   const hardRetryInFlightRef = useRef(false);
@@ -812,7 +812,11 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
         recordPlayerEvent(
           `video auto re-resolve ${reResolveHistoryRef.current.count} after ${reason} at ${Math.round(resumeAt)}s`,
         );
-        hardRetryRef.current();
+        // Recovery walks the full ladder even when a playback method is
+        // forced: the forced client's edge is what just died, and the ladder
+        // still contains that client as its last resort. The saved setting
+        // itself is untouched, so the next video resolves as chosen.
+        hardRetryRef.current("auto");
         return;
       }
       console.warn("[Watch] source-mode fallback", { reason, from: sourceMode, next, available });
@@ -846,7 +850,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     [sourceMode, selectedQualityId, preferredCodec, handResumeToSource, orderModesForVideo, setSourceForMode],
   );
 
-  const onHardRetry = useCallback(() => {
+  const onHardRetry = useCallback((methodOverride?: string) => {
     if (!currentVideo) return;
     const resumeAt = streamInfoRef.current?.isLive ? 0 : positionNow();
     // Captured before the variants are cleared: the manual lock (or Auto)
@@ -886,7 +890,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
     // A hard retry exists because the resolved URLs stopped working, so it has
     // to walk a fresh client ladder rather than be handed the same answer again.
     invalidateStreamInfo(currentVideo.id);
-    void resolveStreamInfo(currentVideo.id, { refresh: true, timeoutMs: HARD_RETRY_TIMEOUT_MS, method: currentPlaybackMethod() })
+    void resolveStreamInfo(currentVideo.id, { refresh: true, timeoutMs: HARD_RETRY_TIMEOUT_MS, method: methodOverride ?? currentPlaybackMethod() })
       .then((info) => {
         if (!isCurrentLoad()) return;
         streamInfoRef.current = info;

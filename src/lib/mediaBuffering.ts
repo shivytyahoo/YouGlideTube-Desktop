@@ -58,7 +58,7 @@ export function hasMediaPlaybackProgressed(
 const HAVE_METADATA = 1;
 
 /** How long a source swap may wait for the new source to answer. */
-export const SOURCE_SWITCH_TIMEOUT_MS = 30_000;
+export const SOURCE_SWITCH_TIMEOUT_MS = 12_000;
 
 /**
  * Whether a source swap has hung. A swap pauses the element until the new
@@ -67,6 +67,52 @@ export const SOURCE_SWITCH_TIMEOUT_MS = 30_000;
  */
 export function hasSourceSwitchTimedOut(startedAt: number, now: number, readyState: number): boolean {
   return readyState < HAVE_METADATA && now - startedAt >= SOURCE_SWITCH_TIMEOUT_MS;
+}
+
+/** Mid-playback starvation that has lasted this long is a dead source, not a dip. */
+export const PLAYBACK_STALL_RECOVERY_MS = 8_000;
+/** Startup still gets a longer leash: manifest, init and first segments are sequential. */
+export const STARTUP_STALL_RECOVERY_MS = 25_000;
+/** A seek's own waiting is given this long before it counts as starvation. */
+export const SEEK_STALL_GRACE_MS = 3_000;
+
+export interface StallWatchdogSnapshot {
+  /** Playback has produced a frame on this source. */
+  started: boolean;
+  /** How long the element has been waiting with nothing decodable ahead. */
+  waitingMs: number | null;
+  /** How long ago the viewer last seeked. */
+  sinceSeekMs: number;
+  bufferedAheadSeconds: number;
+  readyState: number;
+  /** The viewer wants playback; a deliberate pause is never a stall. */
+  desiredPlaying: boolean;
+  ended: boolean;
+  /** A source swap already owns the element and has its own timeout. */
+  sourceSwitching: boolean;
+  /** How long since segment bytes last arrived; a slow 8K segment is not dead. */
+  lastFragmentProgressMs?: number | null;
+}
+
+/**
+ * Whether the stall watchdog should hand the video to recovery. The proxy
+ * heals a dead host inside the segment request first; this is the backstop
+ * for a source that still sits starved, so it acts in seconds rather than
+ * leaving a frozen frame, without firing on a seek, a pause or a swap.
+ */
+export function shouldRecoverFromStall(snapshot: StallWatchdogSnapshot): boolean {
+  if (!snapshot.desiredPlaying || snapshot.ended || snapshot.sourceSwitching) return false;
+  if (snapshot.waitingMs === null || snapshot.sinceSeekMs < SEEK_STALL_GRACE_MS) return false;
+  if (snapshot.bufferedAheadSeconds >= 0.5 || snapshot.readyState >= HAVE_FUTURE_DATA) return false;
+  if (
+    snapshot.lastFragmentProgressMs !== null &&
+    snapshot.lastFragmentProgressMs !== undefined &&
+    snapshot.lastFragmentProgressMs <= 5_000
+  ) {
+    return false;
+  }
+  const threshold = snapshot.started ? PLAYBACK_STALL_RECOVERY_MS : STARTUP_STALL_RECOVERY_MS;
+  return snapshot.waitingMs > threshold;
 }
 
 /** Seconds of media buffered ahead of `currentTime` in the range holding it. */
