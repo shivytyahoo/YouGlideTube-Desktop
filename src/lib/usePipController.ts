@@ -200,7 +200,7 @@ export function usePipController() {
               : 3;
           if (
             bufferedAheadSeconds(bufferedRangesFromMedia(element), element.currentTime) <
-            Math.min(3, remaining)
+            Math.min(1.5, remaining)
           ) {
             return;
           }

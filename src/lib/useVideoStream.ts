@@ -421,6 +421,21 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
   // newest load may write state, so a late answer never overwrites a newer one.
   const loadTokenRef = useRef(0);
 
+  // The pop-out warms up on a capped rung when the chosen quality is heavy;
+  // the takeover restores the pick in the store once it is audible, and this
+  // adopts it so the player force-switches straight back onto the chosen
+  // quality. Guarded to the pop-out window so a stale store value can never
+  // override a fresh load in the main window.
+  const storeQualityId = usePlayerStore((state) => state.selectedQualityId);
+  const handoffSilent = usePlayerStore((state) => state.isHandoffSilent);
+  const videoPlayerMode = usePlayerStore((state) => state.videoPlayerMode);
+  useEffect(() => {
+    if (videoPlayerMode !== "window" || handoffSilent || !dashManifestUrl) return;
+    if (!storeQualityId || storeQualityId === selectedQualityId) return;
+    if (storeQualityId !== "auto" && !streamVariants.some((variant) => variant.id === storeQualityId)) return;
+    setSelectedQualityId(storeQualityId);
+  }, [dashManifestUrl, handoffSilent, selectedQualityId, storeQualityId, streamVariants, videoPlayerMode]);
+
   const handResumeToSource = useCallback((time: number) => {
     pendingResumeRef.current = time > 0 ? time : null;
     setResumeTime(time);

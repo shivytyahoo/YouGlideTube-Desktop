@@ -8,6 +8,7 @@ import {
   handbackCorrectionTarget,
   popoutReadyForTakeover,
   positionIsBuffered,
+  warmupQualityId,
 } from "./pipTakeover";
 
 describe("positionIsBuffered", () => {
@@ -233,5 +234,23 @@ describe("handbackCorrectionTarget", () => {
     expect(
       handbackCorrectionTarget({ livePositionSeconds: Number.NaN, currentTimeSeconds: 100, durationSeconds: 600 }),
     ).toBeNull();
+  });
+});
+
+describe("warmupQualityId", () => {
+  const variants = [
+    { id: "136", height: 720, bitrate: 2_500_000 },
+    { id: "313", height: 2160, bitrate: 17_800_000 },
+    { id: "571", height: 4320, bitrate: 40_000_000 },
+  ];
+  it("warms a heavy chosen quality up on Auto while silent", () => {
+    expect(warmupQualityId({ chosenQualityId: "313", variants, silentUntilTakeover: true, playing: true })).toBe("auto");
+    expect(warmupQualityId({ chosenQualityId: "571", variants, silentUntilTakeover: true, playing: true })).toBe("auto");
+  });
+  it("keeps a light pick, Auto, and a paused handoff exactly as chosen", () => {
+    expect(warmupQualityId({ chosenQualityId: "136", variants, silentUntilTakeover: true, playing: true })).toBe("136");
+    expect(warmupQualityId({ chosenQualityId: "auto", variants, silentUntilTakeover: true, playing: true })).toBe("auto");
+    expect(warmupQualityId({ chosenQualityId: "313", variants, silentUntilTakeover: false, playing: false })).toBe("313");
+    expect(warmupQualityId({ chosenQualityId: null, variants, silentUntilTakeover: true, playing: true })).toBeNull();
   });
 });

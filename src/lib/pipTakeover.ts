@@ -103,17 +103,17 @@ export function decideTakeoverSeek(input: {
 }
 
 /** Buffered media the pop-out must hold before the main window may stop. */
-// 2.5 s, not 5: main and pop-out fetch the same stream at once during
-// warm-up, so demanding 5 s ahead starved readiness until the 15 s handoff
-// timeout parked every pop-out. The takeover seek still lands inside this
-// cushion, and the pop-out keeps buffering after the swap.
-export const TAKEOVER_READY_BUFFER_SECONDS = 2.5;
+// 1.25 s, not 2.5: the pop-out warms up on a capped rung (see
+// warmupQualityId) and keeps buffering after the swap, while the main
+// window stopping frees the whole link for it. Demanding more only made
+// high-resolution minimize sit waiting on big segments.
+export const TAKEOVER_READY_BUFFER_SECONDS = 1.25;
 
 /** How closely the silent pop-out must shadow the live position before the swap. */
 export const TAKEOVER_READY_DRIFT_SECONDS = 0.75;
 
 /** Buffered media required after a takeover seek before it becomes audible. */
-export const TAKEOVER_SEEK_BUFFER_SECONDS = 2.5;
+export const TAKEOVER_SEEK_BUFFER_SECONDS = 1.25;
 
 export interface BufferedMediaLike {
   buffered: {
@@ -252,4 +252,28 @@ export function handbackCorrectionTarget(input: {
   return Number.isFinite(durationSeconds) && durationSeconds > 0
     ? Math.min(target, durationSeconds)
     : target;
+}
+
+/**
+ * The quality the pop-out warms up on. A chosen 1440p/2160p/4320p rung means
+ * its first segment alone is many megabytes, fetched cold while the main
+ * window fetches the same stream — that wait is why minimize felt instant at
+ * 720p and slow above it. Warming up on Auto (whose start rung is capped)
+ * puts picture and sound up at once; the takeover payload then restores the
+ * chosen quality, which force-switches and climbs straight back onto it.
+ * Only a silent warm-up may do this: a paused handoff has no takeover event
+ * to restore the pick, so it keeps the chosen quality from the start.
+ */
+export function warmupQualityId(input: {
+  chosenQualityId: string | null | undefined;
+  variants: Array<{ id: string; height?: number | null; bitrate?: number | null }>;
+  silentUntilTakeover: boolean;
+  playing: boolean;
+}): string | null {
+  const chosen = input.chosenQualityId ?? null;
+  if (!chosen || chosen === "auto" || !input.silentUntilTakeover || !input.playing) return chosen;
+  const variant = input.variants.find((entry) => entry.id === chosen);
+  if (!variant) return chosen;
+  const heavy = (variant.height ?? 0) > 1080 || (variant.bitrate ?? 0) > 12_000_000;
+  return heavy ? "auto" : chosen;
 }

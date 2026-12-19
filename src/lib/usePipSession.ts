@@ -21,6 +21,7 @@ import {
   decideWarmupSeek,
   extrapolatedPosition,
   popoutReadyForTakeover,
+  warmupQualityId,
 } from "./pipTakeover";
 import {
   PIP_EVENTS,
@@ -152,7 +153,16 @@ export function usePipSession() {
     store.setHandoffSilent(session.silentUntilTakeover);
     // Resume exactly how the main window was playing, not at defaults.
     if (Number.isFinite(session.playbackRate)) store.setPlaybackRate(session.playbackRate);
-    store.setSelectedQualityId(session.selectedQualityId ?? null);
+    // Warm up on a capped rung when the chosen quality is heavy; the
+    // takeover event restores the pick and the player climbs back onto it.
+    store.setSelectedQualityId(
+      warmupQualityId({
+        chosenQualityId: session.selectedQualityId,
+        variants: session.stream?.info.variants ?? [],
+        silentUntilTakeover: session.silentUntilTakeover,
+        playing: session.playing,
+      }),
+    );
     if (Number.isFinite(session.volume)) store.setVolume(session.volume);
     if (typeof session.muted === "boolean") store.setMuted(session.muted);
     if (Number.isFinite(session.volumeBoost)) store.setVolumeBoost(session.volumeBoost);
