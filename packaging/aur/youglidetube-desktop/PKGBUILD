@@ -36,7 +36,7 @@ conflicts=("$pkgname-bin")
 # The release profile already strips symbols, so a debug package would be empty.
 options=('!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$_tag.tar.gz")
-sha256sums=('acf56874090ba18366a544cacaa99c41a4e3d97daf02d48e1bd6123eea8e4324')
+sha256sums=('199c78beb5f4a3418baaa8173695d74b8fc9cfe700105a51f5ba1747dc85168e')
 
 # --- Shared youglidetube-desktop install steps: keep identical in every PKGBUILD. ---
 
