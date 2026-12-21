@@ -2,7 +2,7 @@
 //! synthetic DASH manifest.
 
 /// Ordered by how widely a family decodes, so sorting puts the safest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VideoCodecFamily {
     H264,
     Vp9,

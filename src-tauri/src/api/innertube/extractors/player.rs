@@ -936,13 +936,22 @@ fn lite_video_ladder(variants: Vec<StreamVariant>) -> Vec<StreamVariant> {
         .into_iter()
         .partition(|variant| variant.is_video_only && rung_height(variant) > 0);
 
-    let has_sdr_sibling = |hdr: &StreamVariant| {
-        adaptive.iter().any(|other| {
-            !other.is_hdr
-                && rung_height(other) == rung_height(hdr)
-                && VideoCodecFamily::from_mime(other.mime_type.as_deref().unwrap_or_default())
-                    == VideoCodecFamily::from_mime(hdr.mime_type.as_deref().unwrap_or_default())
+    // (rung, family) pairs that have an SDR variant, for the HDR rule below.
+    let sdr_rungs: HashSet<(u64, VideoCodecFamily)> = adaptive
+        .iter()
+        .filter(|variant| !variant.is_hdr)
+        .map(|variant| {
+            (
+                rung_height(variant),
+                VideoCodecFamily::from_mime(variant.mime_type.as_deref().unwrap_or_default()),
+            )
         })
+        .collect();
+    let has_sdr_sibling = |hdr: &StreamVariant| {
+        sdr_rungs.contains(&(
+            rung_height(hdr),
+            VideoCodecFamily::from_mime(hdr.mime_type.as_deref().unwrap_or_default()),
+        ))
     };
     let mut by_rung: std::collections::BTreeMap<u64, StreamVariant> =
         std::collections::BTreeMap::new();
