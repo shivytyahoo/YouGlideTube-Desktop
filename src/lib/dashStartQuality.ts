@@ -2,33 +2,80 @@ import { pickAutoVideoTrack, type DashVideoTrack } from "./dashVideoTrack";
 import { profileStorage } from "./storage/profileStorage";
 import type { StreamVariant } from "../types/video";
 
-// What dash.js starts at when it is told nothing.
-const DASH_DEFAULT_START_KBPS = 1000;
-// dash.js shows no picture until the whole first segment has arrived. At this
-// margin a 5 s segment takes about 2 s, the longest a start quality may hold it up.
-const START_SPEED_MARGIN = 2.5;
+/**
+ * The Lite player's bandwidth meter and Auto policy, hand-written for dash.js.
+ *
+ * The raw segment throughput is burst-inflated: the first chunk of a fetch
+ * arrives in a burst, so one sample can claim far more than the link
+ * sustains. Auto then climbs to a rung the link cannot hold and stalls its
+ * way back down. Lite caps the reported estimate at 1.5x the median
+ * throughput of the last few completed transfers (one burst sample cannot
+ * move a median), with a hard ceiling no Auto rung needs. Tiny or instant
+ * transfers are ignored as samples — they measure cache speed, not the link.
+ *
+ * Auto starts from a seed: last session's measured estimate clamped to
+ * 100 kbps–3 Mbps, or a modest 1 Mbps with no seed yet, and climbs on live
+ * measurement. ABR may use at most 70% of the capped estimate, and a climb
+ * is only allowed once 30 s is banked (the player enforces that gate when
+ * it refreshes the ceiling); a step down is never gated.
+ */
+const WINDOW_SAMPLES = 5;
+const MIN_SAMPLES = 3;
+const MIN_SAMPLE_BYTES = 128 * 1024;
+const MIN_SAMPLE_MS = 30;
+const FLOOR_KBPS = 500;
+const CEILING_KBPS = 60_000;
+const SEED_MIN_KBPS = 100;
+const SEED_MAX_KBPS = 3_000;
+const SEED_DEFAULT_KBPS = 1_000;
+/** Buffered seconds Auto must hold before its ceiling may rise. */
+export const AUTO_CLIMB_BUFFER_SECONDS = 30;
+/** The fraction of the capped estimate Auto may use. */
+export const AUTO_BANDWIDTH_FRACTION = 0.7;
 
 const MEASURED_SPEED_KEY = "dash_measured_speed_kbps";
-// A small segment's time is mostly latency, which would read as a slow connection.
-const MIN_SAMPLE_BYTES = 256 * 1024;
-// A segment that lands this fast came from cache or a googlevideo burst, not
-// from sustained throughput: a 5 s segment in 200 ms reads as 25x its bitrate.
-// Counting it poisoned the estimate to 200-500 Mbps on a ~48 Mbps link, and
-// Auto then opened at a 95-201 Mbps rung and rebuffered seconds in.
-const MIN_SAMPLE_ELAPSED_MS = 500;
-// No home link sustains more than this for segment fetching; anything above
-// it is a burst artifact. Clamping on read also heals installs whose stored
-// estimate was already poisoned.
-const MAX_MEASURED_KBPS = 100_000;
-// Auto opens at a rung that shows a picture instantly, then climbs on
-// sustained segment evidence like the mobile player. Opening at the top
-// rung is what made desktop feel rough next to mobile/TV/Lite.
-const AUTO_START_CAP_KBPS = 10_000;
-// With no measurement yet Auto is capped here until the first segments land,
-// instead of running uncapped.
-const AUTO_UNMEASURED_CAP_KBPS = 8_000;
-// A measurement from another network or another day must not steer a start.
-const MEASURED_SPEED_TTL_MS = 30 * 60_000;
+
+const samplesKbps: number[] = [];
+
+function storedEstimateKbps(): number | null {
+  try {
+    const raw = profileStorage.getItem(MEASURED_SPEED_KEY);
+    if (!raw) return null;
+    const value = Number(raw.split(":")[0]);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return Math.min(value, CEILING_KBPS);
+  } catch {
+    return null;
+  }
+}
+
+/** Where Auto starts: last session's estimate, clamped so a stale-high seed
+ * (fast Wi-Fi yesterday, slow data today) cannot start at a rung the link
+ * cannot hold. No seed yet means a modest 1 Mbps start. */
+export function readSeedKbps(): number {
+  const stored = storedEstimateKbps();
+  if (stored === null) return SEED_DEFAULT_KBPS;
+  return Math.max(SEED_MIN_KBPS, Math.min(SEED_MAX_KBPS, stored));
+}
+
+/** Median sustained throughput, or 0 until enough samples. */
+function sustainedKbps(): number {
+  if (samplesKbps.length < MIN_SAMPLES) return 0;
+  const sorted = [...samplesKbps].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
+/** The capped estimate Auto climbs on, or null before any measurement. */
+export function readMeasuredSpeedKbps(): number | null {
+  if (samplesKbps.length === 0) return storedEstimateKbps();
+  const raw = samplesKbps[samplesKbps.length - 1]!;
+  const sustained = sustainedKbps();
+  let estimate = raw;
+  if (sustained > 0) {
+    estimate = Math.min(raw, Math.max(FLOOR_KBPS, (sustained * 3) / 2));
+  }
+  return Math.min(estimate, CEILING_KBPS);
+}
 
 export interface DashStart {
   bitrateKbps: number | null;
@@ -41,6 +88,7 @@ interface ManifestRepresentation {
   width?: number;
   height?: number;
   codecs?: string;
+  mimeType?: string;
 }
 
 interface ManifestAdaptationSet {
@@ -67,15 +115,18 @@ export function manifestVideoTracks(manifest: unknown): DashVideoTrack[] {
           width: representation.width,
           height: representation.height,
           bandwidth: representation.bandwidth,
+          codecs: representation.codecs,
+          mimeType: representation.mimeType ?? mimeType,
         })),
       };
     });
 }
 
 /**
- * Where playback should begin, decided before dash.js picks. `selected` is null on
- * Auto. A quality the connection can't load quickly starts at dash.js's own low
- * bitrate and follows from the next segment, so a slow link still shows a picture soon.
+ * Where playback should begin, decided before dash.js picks. `selected` is
+ * null on Auto: Auto starts at the seed and climbs on measurement. A manual
+ * pick is a lock, not a suggestion — it starts on the chosen rung itself
+ * and stays there; the buffer, never a lower rung, absorbs a slow link.
  */
 export function pickDashStart(input: {
   selected: StreamVariant | null;
@@ -88,10 +139,10 @@ export function pickDashStart(input: {
 
   if (!selected) {
     return {
-      bitrateKbps:
-        speedKbps === null
-          ? AUTO_UNMEASURED_CAP_KBPS
-          : Math.min(AUTO_START_CAP_KBPS, Math.floor(speedKbps / START_SPEED_MARGIN)),
+      bitrateKbps: Math.max(
+        SEED_MIN_KBPS,
+        Math.min(SEED_MAX_KBPS, speedKbps ?? SEED_DEFAULT_KBPS),
+      ),
       setId: pickAutoVideoTrack(tracks, preferredCodec, fallbackCodec)?.id ?? null,
     };
   }
@@ -100,28 +151,7 @@ export function pickDashStart(input: {
   const bandwidth = track?.bitrateList?.find((item) => item.id === selected.id)?.bandwidth;
   if (!track?.id || !bandwidth) return { bitrateKbps: null, setId: null };
 
-  const kbps = Math.ceil(bandwidth / 1000);
-  const loadsQuickly = speedKbps === null || speedKbps >= kbps * START_SPEED_MARGIN;
-  // A slow start still stays in the chosen codec: hopping from H.264 to AV1 mid-video
-  // has failed to decode on bytes that play fine when the video starts on AV1.
-  return { bitrateKbps: loadsQuickly || kbps <= DASH_DEFAULT_START_KBPS ? kbps : null, setId: track.id };
-}
-
-export function readMeasuredSpeedKbps(): number | null {
-  try {
-    const raw = profileStorage.getItem(MEASURED_SPEED_KEY);
-    if (!raw) return null;
-    const [valuePart, stampPart] = raw.split(":");
-    const value = Number(valuePart);
-    if (!Number.isFinite(value) || value <= 0) return null;
-    const stamp = Number(stampPart);
-    if (Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp > MEASURED_SPEED_TTL_MS) {
-      return null;
-    }
-    return Math.min(value, MAX_MEASURED_KBPS);
-  } catch {
-    return null;
-  }
+  return { bitrateKbps: Math.ceil(bandwidth / 1000), setId: track.id };
 }
 
 interface FragmentLoadedEvent {
@@ -135,53 +165,37 @@ interface FragmentLoadedEvent {
   };
 }
 
-/**
- * Times the download itself. dash.js's getAverageThroughput read 16-34 Mbps on a
- * 5 Mbps link in testing, so it can't decide what a connection will carry.
- */
+/** One completed segment transfer is one meter sample, when it is big and
+ * slow enough to measure the link rather than the cache. */
 export function recordVideoSegmentSpeed(event: unknown): void {
   const { error, mediaType, request } = (event ?? {}) as FragmentLoadedEvent;
   if (error || mediaType !== "video" || request?.type !== "MediaSegment") return;
-  if (!request.startDate || !request.endDate || (request.bytesLoaded ?? 0) < MIN_SAMPLE_BYTES) return;
-
+  if (!request.startDate || !request.endDate) return;
+  const bytes = request.bytesLoaded ?? 0;
   const elapsedMs = new Date(request.endDate).getTime() - new Date(request.startDate).getTime();
-  if (!(elapsedMs >= MIN_SAMPLE_ELAPSED_MS)) return;
+  if (bytes < MIN_SAMPLE_BYTES || elapsedMs < MIN_SAMPLE_MS) return;
 
-  const sampleKbps = Math.min(
-    MAX_MEASURED_KBPS,
-    ((request.bytesLoaded ?? 0) * 8) / elapsedMs,
-  );
-  const previous = readMeasuredSpeedKbps();
-  // Rise only on sustained evidence, fall fast on a real dip.
-  const weight = previous === null || sampleKbps < previous ? 0.5 : 0.1;
-  const next = previous === null ? sampleKbps : previous + (sampleKbps - previous) * weight;
+  samplesKbps.push((bytes * 8) / elapsedMs);
+  while (samplesKbps.length > WINDOW_SAMPLES) samplesKbps.shift();
+
+  const estimate = readMeasuredSpeedKbps();
+  if (estimate === null || estimate <= 0) return;
   try {
-    profileStorage.setItem(MEASURED_SPEED_KEY, `${Math.round(next)}:${Date.now()}`);
+    profileStorage.setItem(MEASURED_SPEED_KEY, `${Math.round(Math.min(estimate, CEILING_KBPS))}:${Date.now()}`);
   } catch {
-    // Without storage the next video just starts as if nothing had been measured.
+    // Without storage the next video just starts from the default seed.
   }
 }
 
 /**
- * Auto may only climb to a rung the measured connection carries with this
- * much headroom: a rung at the measured speed itself rebuffers on the first
- * dip, so sustained evidence means the rung bitrate stays well under the
- * smoothed segment throughput. Mirrors the mobile/TV climb gate.
- */
-export const AUTO_CLIMB_HEADROOM = 1.5;
-
-/**
- * The Auto-only maxBitrate ceiling (kbps, dash.js units) for a measured
- * throughput. No measurement yet means a conservative cap until segment
- * evidence arrives (the ceiling refreshes as each segment lands), never
- * uncapped. Manual picks never see it.
+ * The Auto-only maxBitrate ceiling (kbps, dash.js units): at most 70% of
+ * the capped estimate. No measurement yet means 70% of the default seed,
+ * never uncapped. Manual picks never see it.
  */
 export function autoMaxBitrateKbps(measuredKbps: number | null | undefined): number {
-  if (!measuredKbps || !Number.isFinite(measuredKbps) || measuredKbps <= 0) {
-    return AUTO_UNMEASURED_CAP_KBPS;
-  }
-  return Math.max(
-    1,
-    Math.min(MAX_MEASURED_KBPS, Math.floor(measuredKbps / AUTO_CLIMB_HEADROOM)),
-  );
+  const estimate =
+    measuredKbps && Number.isFinite(measuredKbps) && measuredKbps > 0
+      ? Math.min(measuredKbps, CEILING_KBPS)
+      : SEED_DEFAULT_KBPS;
+  return Math.max(1, Math.floor(estimate * AUTO_BANDWIDTH_FRACTION));
 }

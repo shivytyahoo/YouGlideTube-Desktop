@@ -32,10 +32,12 @@ import {
   type DashVideoTrack,
 } from "../../lib/dashVideoTrack";
 import {
+  AUTO_CLIMB_BUFFER_SECONDS,
   autoMaxBitrateKbps,
   manifestVideoTracks,
   pickDashStart,
   readMeasuredSpeedKbps,
+  readSeedKbps,
   recordVideoSegmentSpeed,
 } from "../../lib/dashStartQuality";
 import {
@@ -107,7 +109,6 @@ import {
 } from "../../lib/settings/playerRuntime";
 import { hlsAudioChoice } from "../../lib/hlsAudioTrack";
 import { chooseDashAudioTrack } from "../../lib/dashAudioTrack";
-import { cappedDashBackBufferSeconds, cappedDashBufferSeconds } from "../../lib/dashBufferBudget";
 import { applyMediaMuteState } from "../../lib/mediaMute";
 import { setSettingValue, useAppSettingsStore } from "../../store/useAppSettingsStore";
 import {
@@ -274,17 +275,19 @@ type DashBufferConfig = {
 };
 
 /**
- * Buffer targets for one rung, capped by memory rather than by quality.
- * `initialBufferLevel` is the startup cushion (buffer-for-playback): dash.js
- * holds the first frame until that much media is buffered, as the mobile
- * player does. The rebuffer cushion is enforced by the player's rebuffer
- * hold, which dash.js has no equivalent setting for.
+ * Buffer targets in seconds only — Lite's time shape. No byte budget may
+ * shrink the cushion at a high rung: Lite prioritises the time window over
+ * its byte guard, so a manual 2160p/4320p lock banks the same seconds as
+ * 720p and the loader, not a smaller cushion, absorbs the link.
+ * `initialBufferLevel` is the startup cushion (buffer-for-playback). The
+ * rebuffer cushion is enforced by the player's rebuffer hold, which dash.js
+ * has no equivalent setting for.
  */
-const dashBufferSettings = (config: DashBufferConfig, bitrateBitsPerSecond: number | null | undefined) => ({
-  bufferToKeep: cappedDashBackBufferSeconds(BACK_BUFFER_SECONDS, bitrateBitsPerSecond),
-  bufferTimeDefault: cappedDashBufferSeconds(config.minSeconds, bitrateBitsPerSecond),
-  bufferTimeAtTopQuality: cappedDashBufferSeconds(config.maxSeconds, bitrateBitsPerSecond),
-  bufferTimeAtTopQualityLongForm: cappedDashBufferSeconds(config.maxSeconds, bitrateBitsPerSecond),
+const dashBufferSettings = (config: DashBufferConfig) => ({
+  bufferToKeep: BACK_BUFFER_SECONDS,
+  bufferTimeDefault: config.minSeconds,
+  bufferTimeAtTopQuality: config.maxSeconds,
+  bufferTimeAtTopQualityLongForm: config.maxSeconds,
   initialBufferLevel: config.startupSeconds,
 });
 
@@ -515,9 +518,9 @@ export const Player: React.FC<PlayerProps> = ({
   const bufferProfile = useAppSettingsStore((state) => state.values[SETTINGS.BUFFER_PROFILE] ?? "STABLE");
   const longReadAhead = useAppSettingsStore((state) => state.values[SETTINGS.LONG_READ_AHEAD] === "true");
   const minBufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.MIN_BUFFER_MS] ?? "30000");
-  const maxBufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.MAX_BUFFER_MS] ?? "50000");
-  const startupBufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.BUFFER_FOR_PLAYBACK_MS] ?? "2500");
-  const rebufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS] ?? "5000");
+  const maxBufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.MAX_BUFFER_MS] ?? "60000");
+  const startupBufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.BUFFER_FOR_PLAYBACK_MS] ?? "1000");
+  const rebufferSetting = useAppSettingsStore((state) => state.values[SETTINGS.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS] ?? "2000");
 
   const defaultPlaybackRate = useMemo(
     () => normalizePlaybackRate(playbackSpeedSetting),
@@ -544,7 +547,8 @@ export const Player: React.FC<PlayerProps> = ({
       startupMs: Number(startupBufferSetting),
       rebufferMs: Number(rebufferSetting),
     };
-    const stable = { minMs: 30000, maxMs: 50000, startupMs: 2500, rebufferMs: 5000 };
+    // Lite's buffer shape: min 30 s, max 60 s, start on 1 s, resume on 2 s.
+    const stable = { minMs: 30000, maxMs: 60000, startupMs: 1000, rebufferMs: 2000 };
     const profiles: Record<string, typeof custom> = {
       AGGRESSIVE: { minMs: 5000, maxMs: 30000, startupMs: 500, rebufferMs: 2500 },
       STABLE: stable,
@@ -566,7 +570,7 @@ export const Player: React.FC<PlayerProps> = ({
       minSeconds: normalizedMinMs / 1000,
       maxSeconds: normalizedMaxMs / 1000,
       startupSeconds: Math.min(5, Math.max(0.5, startupMs / 1000)),
-      rebufferSeconds: Math.min(10, Math.max(2.5, rebufferMs / 1000)),
+      rebufferSeconds: Math.min(10, Math.max(0.5, rebufferMs / 1000)),
     };
   }, [bufferProfile, longReadAhead, maxBufferSetting, minBufferSetting, rebufferSetting, startupBufferSetting]);
 
@@ -840,7 +844,7 @@ export const Player: React.FC<PlayerProps> = ({
           abr: {
             autoSwitchBitrate: {
               video: true,
-              audio: false,
+              audio: true,
             },
             ...autoAbrLimits(),
           },
@@ -884,7 +888,7 @@ export const Player: React.FC<PlayerProps> = ({
           abr: {
             autoSwitchBitrate: {
               video: false,
-              audio: false,
+              audio: true,
             },
             ...manualAbrLimits(),
           },
@@ -926,14 +930,12 @@ export const Player: React.FC<PlayerProps> = ({
           abr: {
             autoSwitchBitrate: {
               video: false,
-              audio: false,
+              audio: true,
             },
             ...manualAbrLimits(),
           },
-          buffer: dashBufferSettings(
-            bufferConfig,
-            targetRepresentation.bandwidth ?? selectedQuality.bitrate,
-          ),
+          // A manual lock never touches the buffer shape.
+          buffer: dashBufferSettings(bufferConfig),
         },
       });
       // A quality the viewer picked applies now, not after the whole
@@ -1885,13 +1887,13 @@ export const Player: React.FC<PlayerProps> = ({
         abr: {
           autoSwitchBitrate: {
             video: false,
-            audio: false,
+            audio: true,
           },
           ...(selectedQualityIdRef.current === "auto" ? autoAbrLimits() : manualAbrLimits()),
         },
         buffer: {
           fastSwitchEnabled: fastQualitySwitchEnabled(),
-          ...dashBufferSettings(bufferConfig, dashStartChoiceRef.current?.bitrate),
+          ...dashBufferSettings(bufferConfig),
           bufferPruningInterval: 120,
           longFormContentDurationThreshold: 600,
         },
@@ -1905,12 +1907,17 @@ export const Player: React.FC<PlayerProps> = ({
     const dashEvents = dashjs.MediaPlayer.events;
     // STREAM_INITIALIZED is too late for this: the first segment has already been requested.
     const onManifestLoaded = (event: unknown) => {
-      const speedKbps = readMeasuredSpeedKbps();
+      const speedKbps = readSeedKbps();
       const start = pickDashStart({
         selected: dashStartChoiceRef.current,
         tracks: withoutRuledOutCodecs(
           manifestVideoTracks((event as { data?: unknown } | null)?.data)
-            .filter((track) => isVariantSupported(track.codec)),
+            // One set mixes containers per rung; it stays while any rung decodes here.
+            .filter((track) =>
+              (track.bitrateList ?? []).some((rep) =>
+                isVariantSupported(rep.mimeType && rep.codecs ? `${rep.mimeType}; codecs="${rep.codecs}"` : track.codec),
+              ),
+            ),
           useCodecHealthStore.getState().failures,
           usePlayerStore.getState().currentVideo?.id,
         ),
@@ -1949,11 +1956,6 @@ export const Player: React.FC<PlayerProps> = ({
       });
 
       const currentRep = player.getCurrentRepresentationForType("video");
-      if (currentRep?.bandwidth) {
-        player.updateSettings({
-          streaming: { buffer: dashBufferSettings(bufferConfig, currentRep.bandwidth) },
-        });
-      }
       noteActiveRepresentationRef.current(currentRep);
       setPendingQualitySwitch(null);
 
@@ -2063,15 +2065,28 @@ export const Player: React.FC<PlayerProps> = ({
     const onFragmentLoadingProgress = () => {
       lastFragmentProgressAtRef.current = Date.now();
     };
+    let autoCeilingKbps = autoMaxBitrateKbps(readMeasuredSpeedKbps());
     const onFragmentLoadingCompleted = (event: unknown) => {
       lastFragmentProgressAtRef.current = Date.now();
       recordVideoSegmentSpeed(event);
-      // The Auto ceiling follows the evidence: each landed segment refreshes
-      // the smoothed throughput it is derived from. A manual lock is never
-      // capped, so its ceiling stays cleared.
+      // The Auto ceiling follows the capped meter, with Lite's climb gate:
+      // it may only rise once 30 s is banked, so Auto climbs on a proven
+      // cushion instead of the first burst. A fall applies at once, while
+      // the cushion is still deep. A manual lock is never capped.
       if (selectedQualityIdRef.current !== "auto") return;
+      const nextCeilingKbps = autoMaxBitrateKbps(readMeasuredSpeedKbps());
+      if (nextCeilingKbps > autoCeilingKbps) {
+        let buffered = 0;
+        try {
+          buffered = player.getDashMetrics?.()?.getCurrentBufferLevel("video") ?? 0;
+        } catch {
+          buffered = 0;
+        }
+        if (buffered < AUTO_CLIMB_BUFFER_SECONDS) return;
+      }
+      autoCeilingKbps = nextCeilingKbps;
       player.updateSettings({
-        streaming: { abr: { maxBitrate: { video: autoMaxBitrateKbps(readMeasuredSpeedKbps()) } } },
+        streaming: { abr: { maxBitrate: { video: nextCeilingKbps } } },
       });
     };
     player.on(dashEvents.MANIFEST_LOADED, onManifestLoaded);

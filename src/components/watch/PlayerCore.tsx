@@ -7,7 +7,6 @@ import {
   saveLocalWatchProgress,
   clearLocalWatchProgress,
 } from "../../lib/useVideoStream";
-import { prefetchStreamInfo } from "../../lib/streamResolution";
 import { useWatchSession } from "../../lib/useWatchSession";
 import { useRecapViewSession } from "../../lib/recap/useRecapViewSession";
 import { usePlaybackSettled } from "../../lib/usePlaybackSettled";
@@ -39,10 +38,6 @@ import { useAutoplayCountdown } from "../../lib/useAutoplayCountdown";
 import { UpNextCard } from "../player/UpNextCard";
 import { isLocalMediaId } from "../../lib/localMediaId";
 import { useLocalMediaStore } from "../../store/useLocalMediaStore";
-
-/** How close to the end the next video is resolved. Long enough to cover a slow
- * client ladder, short enough that a video abandoned early never triggers it. */
-const NEXT_VIDEO_PREFETCH_LEAD_SECONDS = 20;
 
 /**
  * Owns stream resolution (via useVideoStream) and all playback feedback —
@@ -81,34 +76,8 @@ export function PlayerCore({ videoId, videoDetails, onEnded }: PlayerCoreProps) 
 
   const lastProgressPersistedAtRef = useRef(0);
   const latestProgressRef = useRef<{ videoId: string; time: number; duration: number } | null>(null);
-  const prefetchedNextForRef = useRef<string | null>(null);
-
-  /** Warm whatever plays after this video, once the end is close enough that it
-   * is likely to be reached. An advance then starts from a resolved stream
-   * rather than opening one after the current video has already stopped. */
-  const prefetchNextVideo = useCallback(
-    (time: number, mediaDuration: number) => {
-      // With a delay the viewer may still cancel, so nothing is resolved ahead of it.
-      if (!currentVideo || autoplayDelaySeconds > 0 || repeatMode === "one") return;
-      if (prefetchedNextForRef.current === currentVideo.id) return;
-      if (!(mediaDuration > 0) || mediaDuration - time > NEXT_VIDEO_PREFETCH_LEAD_SECONDS) return;
-
-      const upcoming = nextAutoAdvanceVideo(usePlayerStore.getState(), {
-        autoplay: autoplayEnabled,
-        queueAutoplay: queueAutoplayEnabled,
-      });
-      prefetchedNextForRef.current = currentVideo.id;
-      if (upcoming) prefetchStreamInfo(upcoming.id);
-    },
-    [autoplayDelaySeconds, autoplayEnabled, currentVideo, queueAutoplayEnabled, repeatMode],
-  );
-
-  useEffect(() => {
-    prefetchedNextForRef.current = null;
-    // The save interval restarts per video, so a new video's first write comes
-    // after it has played for a while instead of on its first tick.
-    lastProgressPersistedAtRef.current = Date.now();
-  }, [currentVideo?.id]);
+  // No next-video prefetch: Lite resolves the next video when it starts, so
+  // nothing competes with the playing stream for the link.
 
   const resolvedChannelId = videoDetails?.channelId || currentVideo?.channelId || "";
   const playbackSettled = usePlaybackSettled(currentVideo?.id);
@@ -164,7 +133,6 @@ export function PlayerCore({ videoId, videoDetails, onEnded }: PlayerCoreProps) 
       const nextDuration = stream.isLive ? 0 : mediaDuration || currentVideo.durationSeconds || 1;
       setCurrentTime(time);
       setDuration(nextDuration);
-      if (!stream.isLive) prefetchNextVideo(time, nextDuration);
 
       reportWatchTime(time, mediaDuration);
       reportRecapTime(time, mediaDuration);
@@ -201,7 +169,6 @@ export function PlayerCore({ videoId, videoDetails, onEnded }: PlayerCoreProps) 
       videoId,
       stream.loadingStream,
       stream.isLive,
-      prefetchNextVideo,
       reportWatchTime,
       reportRecapTime,
       setCurrentTime,

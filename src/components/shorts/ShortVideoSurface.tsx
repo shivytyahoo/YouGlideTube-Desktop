@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as dashjs from "dashjs";
 import { createProxiedDashPlayer } from "../../lib/dashSetup";
 import { chooseDashAudioTrack } from "../../lib/dashAudioTrack";
-import { cappedDashBufferSeconds } from "../../lib/dashBufferBudget";
 import {
   AudioLines,
   Bug,
@@ -282,10 +281,11 @@ export function ShortVideoSurface({
       const auto = selectedQualityId === "auto";
       player.updateSettings({
         streaming: {
-          abr: { autoSwitchBitrate: { video: auto, audio: false } },
+          abr: { autoSwitchBitrate: { video: auto, audio: true } },
           buffer: {
             fastSwitchEnabled: true,
-            bufferTimeAtTopQuality: cappedDashBufferSeconds(12, selectedVariant?.bitrate),
+            // Lite's Shorts shape: bank a minute, time over bytes.
+            bufferTimeAtTopQuality: 60,
           },
         },
       });
@@ -597,8 +597,15 @@ export function ShortVideoSurface({
       video.muted = mutedRef.current;
       video.volume = volumeRef.current;
       const player = createProxiedDashPlayer(dashUrl, {
-        abr: { autoSwitchBitrate: { video: false, audio: false } },
-        buffer: { bufferToKeep: 12, bufferTimeDefault: 6, bufferTimeAtTopQuality: 12, fastSwitchEnabled: true },
+        abr: { autoSwitchBitrate: { video: false, audio: true } },
+        // Lite's Shorts load control: min 15 s, max 60 s, start on 0.5 s.
+        buffer: {
+          bufferToKeep: 30,
+          bufferTimeDefault: 15,
+          bufferTimeAtTopQuality: 60,
+          initialBufferLevel: 0.5,
+          fastSwitchEnabled: true,
+        },
       });
       const dashEvents = dashjs.MediaPlayer.events;
       const playDash = () => {

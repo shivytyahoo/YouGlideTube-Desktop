@@ -24,6 +24,7 @@ import type {
   PostSummary,
 } from "../../types/video";
 import { isTauriEnv } from "./env";
+import { deviceSupportsCodec } from "../codecHealth";
 import {
   BackendApiError,
   getBackendErrorMessage,
@@ -207,7 +208,22 @@ export async function getStreamInfo(videoId: string, refresh = false, method?: s
       dashManifestUrl: null,
     };
   }
-  return invokeBackend<StreamInfo>("get_stream_info", { videoId, refresh, method: method ?? null });
+  return invokeBackend<StreamInfo>("get_stream_info", {
+    videoId,
+    refresh,
+    method: method ?? null,
+    // What this machine can decode, so the SABR healing fallback selects in
+    // Lite's family order among decodable families instead of H.264 only.
+    codecSupport: {
+      h264: deviceSupportsCodec("h264"),
+      vp9: deviceSupportsCodec("vp9"),
+      av1: deviceSupportsCodec("av1"),
+      allowWebmVideo:
+        typeof MediaSource !== "undefined" &&
+        typeof MediaSource.isTypeSupported === "function" &&
+        MediaSource.isTypeSupported('video/webm; codecs="vp09.00.40.08"'),
+    },
+  });
 }
 
 export interface SabrDebugState {

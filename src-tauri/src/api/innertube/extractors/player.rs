@@ -23,6 +23,7 @@ use crate::models::video::{
     AudioTrack, CaptionTrack, RelatedPage, SabrStreamInfo, StreamInfo, StreamVariant, VideoBasics,
     VideoDetails,
 };
+use crate::streaming::codec::VideoCodecFamily;
 use crate::streaming::sabr::engine::decode_b64_loose;
 use crate::streaming::sabr::selector::{CodecSupport, SabrFormat, select_formats};
 use crate::streaming::sabr::{ClientProfile, SabrSessionDescriptor};
@@ -56,33 +57,31 @@ const PLAYER_RESPONSE_CACHE_CAPACITY: usize = 12;
 /// start, so they get the longer budget the Android app gives them.
 const WEB_PLAYER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Client ladder for playback, in the Android app's order.
+/// Client ladder for playback. The fast path is the Lite player's exact
+/// three-client sequential ladder — no auth, no PO token on any of them:
 ///
 /// 1. `VISIONOS`: direct URLs with neither a PO token nor an `n` parameter, so it
 ///    reaches first frame fastest. It needs `visitorData` on the request; without
 ///    it the answer is a bot wall.
 /// 2. `IOS_PRODUCER`: the same plain direct links, H.264 and AAC only (up to
 ///    1080p). It serves videos VISIONOS refuses, so it goes right after it.
-/// 3. `ANDROID_KIDS`, as an explicit step rather than a rung of this array:
-///    it serves the label and kids videos the app clients refuse, on direct
-///    URLs with no token mint, and it must never run before the fast clients
-///    above have refused.
-/// 4. `MWEB`, then `WEB`: a `BotGuard` token on the request buys a SABR session, which
-///    is playable once its endpoint's `n` is solved from the player script.
-/// 5. The `ANDROID_VR` builds, newest first: unattested direct URLs that still
-///    answer some videos the others are walled on, though googlevideo can stop
-///    serving them partway in.
-/// 6. `ANDROID`: last resort. It usually answers with ciphered formats only, which
-///    the playability check below skips without paying for them.
+/// 3. `ANDROID_VR` 1.65.10: Lite's third rung, asked before any attested or
+///    token-minting client is touched.
+///
+/// Only when all three refuse do the silent healing fallbacks run, in order:
+/// `ANDROID_KIDS` as an explicit step (label and kids videos the app clients
+/// refuse), `MWEB`/`WEB` SABR racing `TV_TIZEN`, the older `ANDROID_VR`
+/// builds, and `ANDROID` last — it usually answers with ciphered formats
+/// only, which the playability check below skips without paying for them.
 const PLAYER_CLIENT_LADDER: &[&clients::YouTubeClient] = &[
     &clients::VISIONOS,
     &clients::IOS_PRODUCER,
+    &clients::ANDROID_VR_1_65_10,
     &clients::MWEB,
     &clients::WEB,
     // Past the walls the gated clients below stop at a minute, and the source
     // for label and kids videos the app clients refuse (the Android app #921, #1292).
     &clients::TV_TIZEN,
-    &clients::ANDROID_VR_1_65_10,
     &clients::ANDROID_VR,
     &clients::ANDROID_VR_NO_AUTH,
     &clients::ANDROID_VR_1_43_32,
@@ -203,11 +202,18 @@ fn answers_requested_video(response: &Value, video_id: &str) -> bool {
         .is_none_or(|answered| answered == video_id)
 }
 
-/// Direct clients that answer with plain URLs and no attestation: VISIONOS
-/// and IOS_PRODUCER. The SABR-vs-Tizen race pays a PO-token mint plus a 10s
-/// budget per web client, so it waits until both fast clients have refused —
-/// a video VISIONOS calls unplayable is often one IOS_PRODUCER serves.
-const FAST_DIRECT_CLIENTS: &[&str] = &["VISIONOS", "IOS_PRODUCER"];
+/// Lite's fast ladder: the three direct clients that answer with plain URLs,
+/// no auth and no attestation, asked sequentially in this order. The healing
+/// steps behind them (Kids, the SABR-vs-Tizen race) pay a PO-token mint plus a
+/// 10s budget per web client, so they wait until all three have refused — a
+/// video VISIONOS calls unplayable is often one IOS_PRODUCER or ANDROID_VR
+/// serves. The VR rung is the 1.65.10 build specifically; the older VR builds
+/// further down the ladder are healing fallbacks, not fast clients, so they
+/// must not hold the race up.
+fn is_fast_direct_client(client: &clients::YouTubeClient) -> bool {
+    matches!(client.name, "VISIONOS" | "IOS_PRODUCER")
+        || (client.name == "ANDROID_VR" && client.version == clients::ANDROID_VR_1_65_10.version)
+}
 
 /// Whether an untried, un-gated fast client is still ahead in the walk. A
 /// gated one sits at the end of the order and must not hold the race up.
@@ -217,7 +223,7 @@ fn has_open_fast_client(
 ) -> bool {
     remaining
         .iter()
-        .any(|client| FAST_DIRECT_CLIENTS.contains(&client.name) && !gated(client.name))
+        .any(|client| is_fast_direct_client(client) && !gated(client.name))
 }
 
 /// A content refusal the clients agree on: the video itself is refused, not
@@ -327,6 +333,39 @@ mod unplayable_race_tests {
         assert!(race_participants(&[&clients::MWEB, &clients::WEB], |_| false).is_none());
         assert!(race_participants(&[&clients::TV_TIZEN], |_| false).is_none());
         assert!(race_participants(LIVE_MANIFEST_CLIENTS, |_| false).is_none());
+    }
+
+    #[test]
+    fn the_fast_ladder_is_lites_three_clients_in_order() {
+        let fast: Vec<(&str, &str)> = PLAYER_CLIENT_LADDER[..3]
+            .iter()
+            .map(|client| (client.name, client.version))
+            .collect();
+        assert_eq!(
+            fast,
+            [
+                ("VISIONOS", "1.02"),
+                ("IOS_PRODUCER", "0.147.945"),
+                ("ANDROID_VR", "1.65.10"),
+            ]
+        );
+        // No auth, no PO token on the fast path.
+        for client in &PLAYER_CLIENT_LADDER[..3] {
+            assert!(!client.login_supported, "{}", client.name);
+            assert!(!client.use_web_po_tokens, "{}", client.name);
+            assert!(is_fast_direct_client(client), "{}", client.name);
+        }
+        // The older VR builds are healing fallbacks, not fast clients.
+        assert!(!is_fast_direct_client(&clients::ANDROID_VR));
+        assert!(!is_fast_direct_client(&clients::ANDROID_VR_1_43_32));
+        assert!(has_open_fast_client(
+            &[&clients::ANDROID_VR_1_65_10, &clients::MWEB],
+            |_| false
+        ));
+        assert!(!has_open_fast_client(
+            &[&clients::ANDROID_VR, &clients::MWEB],
+            |_| false
+        ));
     }
 
     #[test]
@@ -839,26 +878,7 @@ fn collect_stream_variants(
         }
     }
 
-    variants.sort_by(|a, b| {
-        b.height
-            .unwrap_or(0)
-            .cmp(&a.height.unwrap_or(0))
-            .then_with(|| b.is_playable.cmp(&a.is_playable))
-            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)))
-    });
-
-    let mut seen = std::collections::HashSet::new();
-    variants.retain(|variant| {
-        let key = format!(
-            "{}:{}:{}:{}:{}",
-            variant.quality_label,
-            variant.fps.unwrap_or(0),
-            variant.is_playable,
-            variant.mime_type.as_deref().unwrap_or_default(),
-            variant.delivery_method,
-        );
-        seen.insert(key)
-    });
+    let mut variants = lite_video_ladder(variants);
 
     if let Some(default_index) = variants.iter().position(|variant| variant.is_playable) {
         if let Some(default) = variants.get_mut(default_index) {
@@ -867,6 +887,115 @@ fn collect_stream_variants(
     }
 
     (variants, last_error)
+}
+
+/// The rung a variant belongs to: its smaller picture dimension, so a
+/// portrait 1080x1920 stream is the 1080p rung, not a 1920p one.
+fn rung_height(variant: &StreamVariant) -> u64 {
+    match (variant.width, variant.height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => width.min(height),
+        _ => variant.height.unwrap_or(0),
+    }
+}
+
+/// Whether `candidate` beats `current` for one rung, Lite's rule: the
+/// preferred codec family wins (AV1, then VP9, then AVC), then the lightest
+/// stream in that family. No frame-rate priority — a 60 fps twin carries far
+/// more bits than its 30 fps sibling at the same height, and more bits at
+/// the same height only cost network and decode.
+fn better_rung_variant(candidate: &StreamVariant, current: &StreamVariant) -> bool {
+    // A rung that cannot play at all loses to one that can, whatever family
+    // it is in: ciphered formats carry no usable URL.
+    if candidate.is_playable != current.is_playable {
+        return candidate.is_playable;
+    }
+    let rank = |variant: &StreamVariant| {
+        VideoCodecFamily::from_mime(variant.mime_type.as_deref().unwrap_or_default()).lite_rank()
+    };
+    if rank(candidate) != rank(current) {
+        return rank(candidate) < rank(current);
+    }
+    let candidate_bitrate = candidate.bitrate.unwrap_or(0);
+    let current_bitrate = current.bitrate.unwrap_or(0);
+    candidate_bitrate > 0 && (current_bitrate == 0 || candidate_bitrate < current_bitrate)
+}
+
+/// The Lite player's video ladder: exactly one adaptive variant per rung —
+/// the lightest stream at that height in the preferred family — so one
+/// adaptive selection downloads at a time and Auto climbs the lightest
+/// rungs the response offers. HDR variants are dropped wherever an SDR
+/// variant of the same family and rung exists (Lite's rule for a display
+/// without HDR; the desktop cannot promise an HDR surface, and an HDR stream
+/// tone-mapped by a software path looks washed out and costs decode). A rung
+/// that only exists in HDR is kept, so no height disappears.
+///
+/// Progressive formats are not ladder rungs; they stay as the whole-file
+/// fallback, deduped as before.
+fn lite_video_ladder(variants: Vec<StreamVariant>) -> Vec<StreamVariant> {
+    let (adaptive, progressive): (Vec<StreamVariant>, Vec<StreamVariant>) = variants
+        .into_iter()
+        .partition(|variant| variant.is_video_only && rung_height(variant) > 0);
+
+    let has_sdr_sibling = |hdr: &StreamVariant| {
+        adaptive.iter().any(|other| {
+            !other.is_hdr
+                && rung_height(other) == rung_height(hdr)
+                && VideoCodecFamily::from_mime(other.mime_type.as_deref().unwrap_or_default())
+                    == VideoCodecFamily::from_mime(hdr.mime_type.as_deref().unwrap_or_default())
+        })
+    };
+    let mut by_rung: std::collections::BTreeMap<u64, StreamVariant> =
+        std::collections::BTreeMap::new();
+    for variant in adaptive {
+        if variant.is_hdr && has_sdr_sibling(&variant) {
+            continue;
+        }
+        match by_rung.get(&rung_height(&variant)) {
+            Some(current) if !better_rung_variant(&variant, current) => {}
+            _ => {
+                by_rung.insert(rung_height(&variant), variant);
+            }
+        }
+    }
+    let mut ladder: Vec<StreamVariant> = by_rung.into_values().collect();
+    ladder.sort_by(|a, b| {
+        rung_height(b)
+            .cmp(&rung_height(a))
+            .then_with(|| {
+                VideoCodecFamily::from_mime(a.mime_type.as_deref().unwrap_or_default())
+                    .lite_rank()
+                    .cmp(
+                        &VideoCodecFamily::from_mime(b.mime_type.as_deref().unwrap_or_default())
+                            .lite_rank(),
+                    )
+            })
+            .then_with(|| a.bitrate.unwrap_or(0).cmp(&b.bitrate.unwrap_or(0)))
+    });
+
+    let mut seen = HashSet::new();
+    let mut progressive: Vec<StreamVariant> = progressive
+        .into_iter()
+        .filter(|variant| {
+            let key = format!(
+                "{}:{}:{}:{}",
+                variant.quality_label,
+                variant.fps.unwrap_or(0),
+                variant.is_playable,
+                variant.mime_type.as_deref().unwrap_or_default(),
+            );
+            seen.insert(key)
+        })
+        .collect();
+    progressive.sort_by(|a, b| {
+        b.height
+            .unwrap_or(0)
+            .cmp(&a.height.unwrap_or(0))
+            .then_with(|| b.is_playable.cmp(&a.is_playable))
+            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)))
+    });
+
+    ladder.extend(progressive);
+    ladder
 }
 
 fn is_speech_track(track: &Value) -> bool {
@@ -1184,6 +1313,10 @@ pub fn collect_audio_tracks_preferring(
     tracks
 }
 
+/// Lite's audio ladder: per language track, AAC first (Opus only when that
+/// track has no AAC), capped at the top two bitrates. The manifest puts both
+/// in the language's one adaptation set, so audio adapts between them
+/// without a language switch; the menu lists the language once.
 pub fn select_playable_audio_tracks(tracks: &[AudioTrack]) -> Vec<AudioTrack> {
     let language_key = |track: &AudioTrack| -> String {
         track
@@ -1191,68 +1324,59 @@ pub fn select_playable_audio_tracks(tracks: &[AudioTrack]) -> Vec<AudioTrack> {
             .clone()
             .unwrap_or_else(|| track.label.clone())
     };
-    let container = |track: &AudioTrack| -> String {
+    let is_aac = |track: &AudioTrack| {
         track
             .mime_type
             .as_deref()
-            .and_then(|mime| mime.split(';').next())
-            .unwrap_or_default()
-            .to_string()
+            .is_some_and(|mime| mime.contains("mp4a"))
     };
 
-    // What the original track resolves to when it is the only one considered.
-    let preferred_container = tracks
-        .iter()
-        .filter(|track| track.is_default)
-        .max_by_key(|track| track.bitrate.unwrap_or(0))
-        .map(container);
-
-    let mut by_language: Vec<(String, AudioTrack)> = Vec::new();
+    let mut by_language: Vec<(String, Vec<AudioTrack>)> = Vec::new();
     for track in tracks {
         let key = language_key(track);
-        let in_preferred_container = preferred_container
-            .as_ref()
-            .is_none_or(|preferred| container(track) == *preferred);
-        // (container matches, bitrate) — a language that cannot offer the shared
-        // container still gets its best format rather than vanishing from the menu.
-        let rank = (in_preferred_container, track.bitrate.unwrap_or(0));
-
         match by_language
             .iter_mut()
             .find(|(existing, _)| *existing == key)
         {
-            Some((_, existing)) => {
-                let existing_rank = (
-                    preferred_container
-                        .as_ref()
-                        .is_none_or(|preferred| container(existing) == *preferred),
-                    existing.bitrate.unwrap_or(0),
-                );
-                if rank > existing_rank {
-                    *existing = track.clone();
-                }
-            }
-            None => by_language.push((key, track.clone())),
+            Some((_, group)) => group.push(track.clone()),
+            None => by_language.push((key, vec![track.clone()])),
         }
     }
 
-    let mut selected: Vec<AudioTrack> = by_language
-        .into_iter()
-        .map(|(_, track)| track)
-        .map(|mut track| {
+    let mut selected: Vec<AudioTrack> = Vec::new();
+    for (_, group) in by_language {
+        let aac: Vec<AudioTrack> = group
+            .iter()
+            .filter(|track| is_aac(track))
+            .cloned()
+            .collect();
+        let mut ladder = if aac.is_empty() { group } else { aac };
+        ladder.sort_by(|a, b| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)));
+        ladder.truncate(2);
+        selected.extend(ladder.into_iter().map(|mut track| {
             // Every surviving track carries a direct URL that googlevideo serves,
             // so all of them are offerable; `available` only ever marks a track the
             // player must refuse.
             track.available = true;
             track
-        })
-        .collect();
+        }));
+    }
 
     selected.sort_by(|a, b| {
         b.is_default
             .cmp(&a.is_default)
             .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)))
     });
+    // Both rungs of the original track can carry the default flag; the menu
+    // and the manifest's Role=main want exactly one.
+    let mut seen_default = false;
+    for track in &mut selected {
+        if track.is_default {
+            track.is_default = !seen_default;
+            seen_default = true;
+        }
+    }
 
     selected
 }
@@ -4315,5 +4439,186 @@ mod ladder_reorder_tests {
         let silent = json!({ "videoDetails": {} });
         assert!(answers_requested_video(&silent, asked));
         assert!(answers_requested_video(&Value::Null, asked));
+    }
+}
+
+#[cfg(test)]
+mod lite_ladder_tests {
+    use super::*;
+
+    fn variant(
+        id: &str,
+        width: u64,
+        height: u64,
+        fps: u64,
+        bitrate: u64,
+        mime: &str,
+        hdr: bool,
+    ) -> StreamVariant {
+        StreamVariant {
+            id: id.to_string(),
+            local_url: format!("http://127.0.0.1/stream/{id}"),
+            quality_label: format!("{}p", width.min(height)),
+            mime_type: Some(mime.to_string()),
+            width: Some(width),
+            height: Some(height),
+            fps: Some(fps),
+            is_hdr: hdr,
+            bitrate: Some(bitrate),
+            content_length: None,
+            is_default: false,
+            is_playable: true,
+            has_audio: false,
+            is_video_only: true,
+            delivery_method: "adaptive".to_string(),
+            init_range_start: Some(0),
+            init_range_end: Some(700),
+            index_range_start: Some(701),
+            index_range_end: Some(1200),
+            approx_duration_ms: Some(300_000),
+        }
+    }
+
+    #[test]
+    fn one_variant_per_rung_lightest_in_the_preferred_family() {
+        let ladder = lite_video_ladder(vec![
+            variant(
+                "137",
+                1920,
+                1080,
+                30,
+                4_000_000,
+                "video/mp4; codecs=\"avc1.640028\"",
+                false,
+            ),
+            variant(
+                "248",
+                1920,
+                1080,
+                30,
+                2_500_000,
+                "video/webm; codecs=\"vp09.00.40.08\"",
+                false,
+            ),
+            variant(
+                "399",
+                1920,
+                1080,
+                30,
+                1_800_000,
+                "video/mp4; codecs=\"av01.0.08M.08\"",
+                false,
+            ),
+            // The 60 fps AV1 twin is heavier; no frame-rate priority.
+            variant(
+                "400",
+                1920,
+                1080,
+                60,
+                3_000_000,
+                "video/mp4; codecs=\"av01.0.08M.08\"",
+                false,
+            ),
+            variant(
+                "136",
+                1280,
+                720,
+                30,
+                2_000_000,
+                "video/mp4; codecs=\"avc1.4d401f\"",
+                false,
+            ),
+        ]);
+        let ids: Vec<&str> = ladder.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["399", "136"]);
+    }
+
+    #[test]
+    fn portrait_rungs_key_on_the_smaller_dimension() {
+        let ladder = lite_video_ladder(vec![
+            variant(
+                "portrait",
+                1080,
+                1920,
+                30,
+                2_000_000,
+                "video/mp4; codecs=\"av01.0.08M.08\"",
+                false,
+            ),
+            variant(
+                "landscape",
+                1920,
+                1080,
+                30,
+                4_000_000,
+                "video/mp4; codecs=\"avc1.640028\"",
+                false,
+            ),
+        ]);
+        assert_eq!(ladder.len(), 1);
+        assert_eq!(ladder[0].id, "portrait");
+    }
+
+    #[test]
+    fn hdr_drops_only_where_an_sdr_sibling_exists() {
+        let ladder = lite_video_ladder(vec![
+            variant(
+                "hdr1080",
+                1920,
+                1080,
+                30,
+                1_000_000,
+                "video/mp4; codecs=\"av01.0.09M.10\"",
+                true,
+            ),
+            variant(
+                "sdr1080",
+                1920,
+                1080,
+                30,
+                1_800_000,
+                "video/mp4; codecs=\"av01.0.08M.08\"",
+                false,
+            ),
+            variant(
+                "hdr2160",
+                3840,
+                2160,
+                30,
+                8_000_000,
+                "video/mp4; codecs=\"av01.0.13M.10\"",
+                true,
+            ),
+        ]);
+        let ids: Vec<&str> = ladder.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["hdr2160", "sdr1080"]);
+    }
+
+    #[test]
+    fn a_playable_rung_beats_a_ciphered_one() {
+        let mut ciphered = variant(
+            "ciphered",
+            1920,
+            1080,
+            30,
+            1_000_000,
+            "video/mp4; codecs=\"av01.0.08M.08\"",
+            false,
+        );
+        ciphered.is_playable = false;
+        ciphered.local_url.clear();
+        let ladder = lite_video_ladder(vec![
+            ciphered,
+            variant(
+                "137",
+                1920,
+                1080,
+                30,
+                4_000_000,
+                "video/mp4; codecs=\"avc1.640028\"",
+                false,
+            ),
+        ]);
+        assert_eq!(ladder[0].id, "137");
     }
 }

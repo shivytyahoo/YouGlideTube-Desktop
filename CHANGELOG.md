@@ -1,13 +1,16 @@
 # Changelog
 
-## 1.0.7 (Stable) — 2026-12-19
+## 1.0.7 (Stable) — 2026-12-21
 
 A full-audit stable release: every feature and setting checked, playback aligned with the mobile app.
 
 - Playback is smooth like the phone now: Auto starts at a rung that plays instantly and climbs on real evidence, instead of opening at the heaviest stream because a burst segment made the connection look ten times faster than it is. Seeking no longer freezes the video for seconds after the picture is already back.
 - The quality you pick applies immediately: pick 1080p, 1440p, 4K or 8K and the video climbs onto it right away, with the audio playing through the switch, instead of waiting for the buffered cushion to play out. Seeking backwards right after picking a quality no longer fights you.
 - A video no longer freezes when a stream server stops answering mid-play: the dead server is spotted in seconds and the same file continues from another server at the exact byte, so the buffered cushion, your position and your chosen quality all survive. If that cannot heal it, the player re-resolves on the full ladder by itself and resumes where it stopped instead of sitting on a frozen frame.
-- Picking 4K or 8K climbs on faster: large segments are fetched in slices instead of one paced range the player could not use until it had all landed, and switching across codec sets no longer refetches what it already has. The audio keeps playing through the switch.
+- Picking 4K or 8K climbs on immediately: the chosen rung's segments are fetched in one exact range request over the kept-alive connection, exactly like Lite, and the audio keeps playing through the switch.
+- Playback now follows the Lite player's method exactly: the same three clients are asked in the same order with no sign-in and no token, one lightest stream per height (AV1, then VP9, then H.264) in a single ladder, AAC audio first, and segments fetched one exact range at a time with the range in the URL over a kept-alive connection. Nothing is cached to disk and the next video is never prefetched, so the playing video always has the whole connection.
+- Auto starts the way Lite does: a modest seed instead of a burst-inflated guess, climbing only once a real cushion is banked and only as far as the sustained connection honestly carries, measured by a meter that one fast segment cannot fool. The buffer cushion is the same at every quality, including a manual 4K or 8K pick.
+- A refused or expired stream link is swapped for fresh links instantly, at the exact byte, keeping your position and quality; a rate-limited segment is retried once the way Lite retries it before any swap.
 - Shorts quality picks from another codec set apply now instead of being silently dropped.
 - Minimising at 1440p, 4K or 8K pops out instantly now, like it already did at 720p: the pop-out no longer cold-fetches a huge first segment before it can play, it starts at once and climbs straight back onto the quality you chose, with the sound playing through. Returning to the main window is just as quick.
 - Picture-in-picture is fixed: the pop-out no longer times out silent, parks itself, or gets killed by a stale close click landing inside the next handoff. It opens with the stream the main window already resolved, takes over once it truly holds a cushion, and returns without the long wait.

@@ -72,13 +72,25 @@ fn stream_info_from(fixture_name: &str) -> StreamInfo {
 #[test]
 fn every_language_becomes_its_own_adaptation_set() {
     let info = stream_info_from("visionos_dubbed_streaming_data.json");
-    let languages = info.audio_tracks.len();
+    let mut languages: Vec<_> = info
+        .audio_tracks
+        .iter()
+        .map(|track| {
+            track
+                .language_code
+                .clone()
+                .unwrap_or_else(|| track.label.clone())
+        })
+        .collect();
+    languages.sort();
+    languages.dedup();
     let manifest = build_synthetic_dash_manifest(&info).expect("a manifest");
 
     let audio_sets = manifest.matches("contentType=\"audio\"").count();
     assert_eq!(
-        audio_sets, languages,
-        "every offered language must reach the manifest"
+        audio_sets,
+        languages.len(),
+        "one set per offered language, however many rungs it holds"
     );
     assert!(
         audio_sets > 15,
@@ -170,33 +182,18 @@ fn resolutions_above_1080p_reach_the_manifest() {
 }
 
 #[test]
-fn h264_is_the_first_video_set_so_first_track_starts_there() {
+fn one_video_set_holds_every_rung() {
+    // Lite's generated ladder: exactly one adaptive video selection, so
+    // rungs never compete for the link across sets. Each representation
+    // names its own container, since one set mixes MP4 and WebM rungs.
     let manifest = multi_codec_manifest();
-    let first = manifest.find("contentType=\"video\"").expect("a video set");
-    assert!(manifest[..first].ends_with("id=\"video-h264-mp4\" "));
+    assert_eq!(manifest.matches("contentType=\"video\"").count(), 1);
+    assert!(manifest.contains("id=\"video\" contentType=\"video\""));
+    assert!(manifest.contains("mimeType=\"video/webm\" codecs=\"vp9\""));
+    assert!(manifest.contains("mimeType=\"video/mp4\" codecs=\"av01.0.12M.08\""));
 }
 
 #[test]
-fn each_family_and_colour_range_gets_its_own_set() {
-    let manifest = multi_codec_manifest();
-    for (set, itag) in [
-        ("video-vp9-webm", "313"),
-        ("video-av1-mp4", "401"),
-        ("video-vp9-hdr-webm", "337"),
-        ("video-av1-hdr-mp4", "701"),
-    ] {
-        let start = manifest
-            .find(&format!("id=\"{set}\""))
-            .unwrap_or_else(|| panic!("{set} set"));
-        let end = start + manifest[start..].find("</AdaptationSet>").expect("set end");
-        assert!(
-            manifest[start..end].contains(&format!("<Representation id=\"{itag}\"")),
-            "{itag} belongs in {set}"
-        );
-    }
-}
-
-#[test]
-fn video_sets_are_not_linked_so_abr_stays_in_one_set() {
+fn the_video_set_is_not_linked_to_anything() {
     assert!(!multi_codec_manifest().contains("adaptation-set-switching"));
 }

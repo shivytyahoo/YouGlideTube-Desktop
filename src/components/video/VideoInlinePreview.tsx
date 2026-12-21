@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react
 import * as dashjs from "dashjs";
 import { Captions, Volume2, VolumeX } from "lucide-react";
 import { createProxiedDashPlayer } from "../../lib/dashSetup";
-import { manifestVideoTracks, pickDashStart, readMeasuredSpeedKbps } from "../../lib/dashStartQuality";
+import { manifestVideoTracks, pickDashStart, readSeedKbps } from "../../lib/dashStartQuality";
 import { getString } from "../../lib/i18n/index";
 import {
   INLINE_PLAY_DELAY_MS,
@@ -128,7 +128,7 @@ export function VideoInlinePreview({ videoId, clearTopEnd = false }: VideoInline
         selected: null,
         tracks: manifestVideoTracks((event as { data?: unknown } | null)?.data).filter((track) => !track.codec || supportsCodec(track.codec)),
         preferredCodec: useAppSettingsStore.getState().values[SETTINGS.DEFAULT_VIDEO_CODEC] ?? "Auto",
-        speedKbps: readMeasuredSpeedKbps(),
+        speedKbps: readSeedKbps(),
       });
       if (start.bitrateKbps) player.updateSettings({ streaming: { abr: { initialBitrate: { video: start.bitrateKbps } } } });
       if (start.setId) player.setInitialMediaSettingsFor("video", { id: start.setId });

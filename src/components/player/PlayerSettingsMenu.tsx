@@ -632,7 +632,16 @@ export function PlayerSettingsMenu({
             {audioTracks.length === 0 ? (
               <div className="px-3 py-4 text-sm text-chrome-zinc-400">{getString("player_menu_audio_original_only")}</div>
             ) : (
-              audioTracks.map((track) => {
+              // One row per language: the track's second representation is
+              // an ABR rung inside its set, not another menu choice.
+              audioTracks
+                .filter(
+                  (track, index) =>
+                    audioTracks.findIndex(
+                      (other) => (other.languageCode ?? other.label) === (track.languageCode ?? track.label),
+                    ) === index,
+                )
+                .map((track) => {
                 const unavailable = track.available === false;
                 return (
                   <button

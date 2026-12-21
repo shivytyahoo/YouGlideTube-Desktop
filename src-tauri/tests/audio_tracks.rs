@@ -242,7 +242,7 @@ fn container_of(mime: Option<&str>) -> String {
 }
 
 #[test]
-fn every_dubbed_language_is_offered_once() {
+fn every_dubbed_language_is_offered_with_its_top_two_aac_rungs() {
     let data = fixture("visionos_dubbed_streaming_data.json");
     let selected = select_playable_audio_tracks(&collect_audio_tracks(&data, UA));
 
@@ -261,13 +261,24 @@ fn every_dubbed_language_is_offered_once() {
                 .unwrap_or_else(|| track.label.clone())
         })
         .collect();
-    let before = languages.len();
+    let total = languages.len();
     languages.sort();
     languages.dedup();
-    assert_eq!(
-        before,
-        languages.len(),
-        "one entry per language, no duplicates"
+    assert!(
+        languages.len() > 15,
+        "this response carries 20 languages, got {}",
+        languages.len()
+    );
+    assert!(
+        total <= languages.len() * 2,
+        "at most the top two rungs per language: {total} tracks"
+    );
+    assert!(
+        selected.iter().all(|track| track
+            .mime_type
+            .as_deref()
+            .is_some_and(|mime| mime.contains("mp4a"))),
+        "AAC first: no Opus rung while the language has AAC"
     );
 }
 
@@ -323,14 +334,22 @@ fn every_offered_track_is_playable() {
     }
 }
 
-/// A video with no dubs must still resolve to exactly one playable track — this is
-/// the shape that was playing silently before the default-flag fix.
+/// A video with no dubs must still resolve to a playable track — this is
+/// the shape that was playing silently before the default-flag fix. Lite's
+/// ladder keeps the language's top two AAC rungs.
 #[test]
 fn a_single_language_response_still_yields_one_track() {
     let data = fixture("visionos_single_language_streaming_data.json");
     let selected = select_playable_audio_tracks(&collect_audio_tracks(&data, UA));
 
-    assert_eq!(selected.len(), 1, "no dubs means one track");
+    assert_eq!(selected.len(), 2, "one language, top two AAC rungs");
+    assert!(
+        selected.iter().all(|track| track
+            .mime_type
+            .as_deref()
+            .is_some_and(|mime| mime.contains("mp4a"))),
+        "AAC first"
+    );
     assert!(selected[0].is_default);
     assert!(selected[0].available);
     assert!(selected[0].init_range_start.is_some());

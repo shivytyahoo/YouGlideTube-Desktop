@@ -762,9 +762,9 @@ export const SETTING_DEFINITIONS = [
 
   str(SETTINGS.BUFFER_PROFILE, "network", "STABLE", "wired", ["AGGRESSIVE", "STABLE", "DATASAVER", "CUSTOM"]),
   num(SETTINGS.MIN_BUFFER_MS, "network", 30000, "wired", 5000, 120000),
-  num(SETTINGS.MAX_BUFFER_MS, "network", 50000, "wired", 25000, 120000),
-  num(SETTINGS.BUFFER_FOR_PLAYBACK_MS, "network", 2500, "wired", 500, 5000),
-  num(SETTINGS.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS, "network", 5000, "wired", 2500, 10000),
+  num(SETTINGS.MAX_BUFFER_MS, "network", 60000, "wired", 25000, 180000),
+  num(SETTINGS.BUFFER_FOR_PLAYBACK_MS, "network", 1000, "wired", 500, 5000),
+  num(SETTINGS.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS, "network", 2000, "wired", 500, 10000),
   bool(SETTINGS.REMOTE_SIGNATURE_FALLBACK, "network", true, "wired"),
   bool(SETTINGS.LONG_READ_AHEAD, "network", false, "wired"),
   bool(SETTINGS.DISK_READ_AHEAD, "network", true, "wired"),

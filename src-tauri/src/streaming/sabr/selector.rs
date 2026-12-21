@@ -1,7 +1,9 @@
-// Codec- and browser-aware SABR format selection.
-// Desktop Chromium always supports H.264/AAC/Opus; VP9 and AV1 depend on the
-// build. Made for maximum compatibility (MP4/H.264 video, Opus/AAC
-// audio) unless the frontend tells us a richer codec is supported and stable.
+// Codec- and browser-aware SABR format selection. SABR is only the healing
+// fallback behind Lite's three direct clients, and inside it the selection
+// follows Lite's ladder rule among the families this machine can decode:
+// AV1 first, then VP9, then AVC, lightest stream in the family; AAC audio
+// first. The frontend reports what it can decode; without that report the
+// safe Chromium baseline (H.264) stands.
 use crate::streaming::codec::VideoCodecFamily;
 
 #[derive(Debug, Clone, Default)]
@@ -42,7 +44,8 @@ impl SabrFormat {
 
 // What the playback surface (browser) can decode. Defaults are the universally
 // safe Chromium baseline (H.264 + AAC/Opus); the frontend refines this.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CodecSupport {
     pub h264: bool,
     pub vp9: bool,
@@ -157,13 +160,13 @@ pub fn derive_audio_tracks(formats: &[SabrFormat]) -> Vec<SabrAudioTrack> {
             Some(id) if !id.is_empty() => lang_from_track_id(id),
             _ => "und".to_string(),
         };
+        // AAC first (Lite's audio rule), then the highest bitrate.
         let better = |a: &SabrFormat, b: &SabrFormat| {
-            let rank = |x: &SabrFormat| PREFERRED_AUDIO_ITAGS.iter().position(|i| *i == x.itag);
-            match (rank(a), rank(b)) {
-                (Some(ra), Some(rb)) => ra <= rb,
-                (Some(_), None) => true,
-                (None, Some(_)) => false,
-                (None, None) => a.bitrate >= b.bitrate,
+            let aac = |x: &SabrFormat| x.mime_type.contains("mp4a");
+            match (aac(a), aac(b)) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => a.bitrate >= b.bitrate,
             }
         };
         match by_lang.get(&lang) {
@@ -220,30 +223,20 @@ pub fn derive_audio_tracks(formats: &[SabrFormat]) -> Vec<SabrAudioTrack> {
     tracks
 }
 
-// Preferred audio itags, best first: Opus/WebM (251/250/249) then AAC (140/141).
-const PREFERRED_AUDIO_ITAGS: [i32; 5] = [251, 250, 249, 140, 141];
-
-// Choose the best audio format. Prefers known-good itags, then highest-bitrate
-// WebM/Opus, then highest bitrate overall.
+// Choose the best audio format: AAC first (Lite's rule — Opus only when
+// the track has no AAC), then the highest bitrate.
 pub fn select_audio(formats: &[SabrFormat]) -> Option<&SabrFormat> {
     let audio: Vec<&SabrFormat> = formats.iter().filter(|f| f.is_audio).collect();
     if audio.is_empty() {
         return None;
     }
-    for itag in PREFERRED_AUDIO_ITAGS {
-        if let Some(f) = audio.iter().copied().find(|f| f.itag == itag) {
-            return Some(f);
-        }
-    }
-    if let Some(f) = audio
+    let aac: Vec<&SabrFormat> = audio
         .iter()
         .copied()
-        .filter(|f| f.is_webm())
-        .max_by_key(|f| f.bitrate)
-    {
-        return Some(f);
-    }
-    audio.into_iter().max_by_key(|f| f.bitrate)
+        .filter(|f| f.mime_type.contains("mp4a"))
+        .collect();
+    let pool = if aac.is_empty() { audio } else { aac };
+    pool.into_iter().max_by_key(|f| f.bitrate)
 }
 
 // Choose the best video format under codec constraints and an optional target
@@ -261,38 +254,37 @@ pub fn select_video(
         return None;
     }
 
-    // Codec rank: H.264 (most compatible) > VP9 > AV1, unless caller widened it.
-    let codec_rank = |f: &SabrFormat| -> u8 {
-        if f.is_h264() {
-            0
-        } else if f.is_vp9() {
-            1
-        } else if f.is_av1() {
-            2
+    // Lite's family preference among decodable families, then the lightest
+    // stream in that family at the rung.
+    let codec_rank =
+        |f: &SabrFormat| -> u8 { VideoCodecFamily::from_mime(&f.mime_type).lite_rank() };
+    let rung = |f: &SabrFormat| {
+        if f.width > 0 && f.height > 0 {
+            f.width.min(f.height)
         } else {
-            3
+            f.height
         }
     };
 
     match target_height {
         None => {
-            // Auto: highest resolution, then lowest codec rank, then bitrate.
+            // Auto: highest rung, then Lite family rank, then lightest.
             candidates.sort_by(|a, b| {
-                b.height
-                    .cmp(&a.height)
+                rung(b)
+                    .cmp(&rung(a))
                     .then_with(|| codec_rank(a).cmp(&codec_rank(b)))
-                    .then_with(|| b.bitrate.cmp(&a.bitrate))
+                    .then_with(|| a.bitrate.cmp(&b.bitrate))
             });
             candidates.into_iter().next()
         }
         Some(target) => {
-            // Nearest height, then codec rank, then bitrate.
+            // Nearest rung, then Lite family rank, then lightest.
             candidates.sort_by(|a, b| {
-                let da = a.height.abs_diff(target);
-                let db = b.height.abs_diff(target);
+                let da = rung(a).abs_diff(target);
+                let db = rung(b).abs_diff(target);
                 da.cmp(&db)
                     .then_with(|| codec_rank(a).cmp(&codec_rank(b)))
-                    .then_with(|| b.bitrate.cmp(&a.bitrate))
+                    .then_with(|| a.bitrate.cmp(&b.bitrate))
             });
             candidates.into_iter().next()
         }
@@ -339,12 +331,30 @@ mod tests {
     }
 
     #[test]
-    fn prefers_opus_audio() {
+    fn prefers_aac_audio() {
         let formats = vec![
             audio(140, "audio/mp4; codecs=\"mp4a.40.2\"", 130_000),
             audio(251, "audio/webm; codecs=\"opus\"", 140_000),
         ];
-        assert_eq!(select_audio(&formats).unwrap().itag, 251);
+        assert_eq!(select_audio(&formats).unwrap().itag, 140);
+    }
+
+    #[test]
+    fn lite_family_order_and_lightest_win_when_supported() {
+        let support = CodecSupport {
+            h264: true,
+            vp9: true,
+            av1: true,
+            allow_webm_video: true,
+        };
+        let formats = vec![
+            video(137, "video/mp4; codecs=\"avc1.640028\"", 1080, 4_000_000),
+            video(248, "video/webm; codecs=\"vp09.00.40.08\"", 1080, 2_500_000),
+            video(399, "video/mp4; codecs=\"av01.0.08M.08\"", 1080, 1_800_000),
+            video(398, "video/mp4; codecs=\"av01.0.08M.08\"", 1080, 2_200_000),
+        ];
+        let chosen = select_video(&formats, None, support).unwrap();
+        assert_eq!(chosen.itag, 399);
     }
 
     #[test]

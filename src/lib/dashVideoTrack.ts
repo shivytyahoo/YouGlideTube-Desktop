@@ -6,7 +6,7 @@ export interface DashVideoTrack {
   id?: string | null;
   codec?: string | null;
   mimeType?: string | null;
-  bitrateList?: Array<{ id?: string | null; width?: number; height?: number; bandwidth?: number }>;
+  bitrateList?: Array<{ id?: string | null; width?: number; height?: number; bandwidth?: number; codecs?: string; mimeType?: string }>;
 }
 
 interface RepresentationRef {
@@ -22,11 +22,11 @@ const topHeight = (track: DashVideoTrack) =>
   Math.max(0, ...(track.bitrateList ?? []).map((representation) => representation.height ?? 0));
 
 /**
- * The set Auto climbs in: the SDR set reaching the highest resolution, so a fast
- * network isn't held back. Sets that tie go to an explicit preferred codec,
- * then an explicit fallback codec, then to the lightest codec (AV1, then VP9,
- * then H.264). Callers pass only sets this machine can decode, so H.264 is
- * the decode fallback, never the default preference.
+ * The set Auto climbs in. The generated manifest carries one video set (the
+ * Lite ladder), so this normally names that set; with several sets the SDR
+ * set reaching the highest resolution wins, ties going to an explicit
+ * preferred codec, then an explicit fallback codec, then to the lightest
+ * codec (AV1, then VP9, then H.264).
  */
 export function pickAutoVideoTrack(
   tracks: DashVideoTrack[],
@@ -72,8 +72,10 @@ export function allVideoRepresentations(tracks: DashVideoTrack[]) {
         height: item.height,
         width: item.width,
         bandwidth: item.bandwidth,
-        codecs: track.codec ?? undefined,
-        mimeType: track.mimeType ?? undefined,
+        // One set can mix containers per rung (the Lite ladder), so the
+        // representation's own codec wins over the set's.
+        codecs: item.codecs ?? track.codec ?? undefined,
+        mimeType: item.mimeType ?? track.mimeType ?? undefined,
       })),
   );
 }

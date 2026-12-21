@@ -25,6 +25,19 @@ impl VideoCodecFamily {
         }
     }
 
+    /// The Lite player's ladder preference: AV1 first, then VP9, then AVC —
+    /// at one rung the family that carries the picture in the fewest bits
+    /// wins, so Auto climbs on the lightest stream that height offers.
+    #[must_use]
+    pub const fn lite_rank(self) -> u8 {
+        match self {
+            Self::Av1 => 0,
+            Self::Vp9 => 1,
+            Self::H264 => 2,
+            Self::Other => 3,
+        }
+    }
+
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {

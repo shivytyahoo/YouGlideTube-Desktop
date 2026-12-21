@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,7 +26,6 @@ use crate::security::validation::{
 };
 use crate::services::subscription_feed::{self, SubscriptionRssFeed};
 use crate::services::youtube_service::YoutubeService;
-use crate::streaming::codec::VideoCodecFamily;
 
 use crate::streaming::proxy::StreamingManager;
 use crate::streaming::swap::{LinkResolver, StreamLink};
@@ -189,20 +188,26 @@ pub fn build_synthetic_dash_manifest(stream_info: &StreamInfo) -> Option<String>
         "synthetic DASH representation selection"
     );
 
-    // One AdaptationSet per codec family, H.264 first so `firstTrack` starts there, and HDR apart
-    // from SDR. Nothing links the sets, so ABR stays inside the set it is playing: it can't hop
-    // between containers or colour ranges mid-video. A manual pick crosses sets by representation
-    // id, and Auto chooses its set in the player.
-    let mut video_groups: BTreeMap<(VideoCodecFamily, bool, &str), Vec<&StreamVariant>> =
-        BTreeMap::new();
-    for variant in &video_variants {
-        let mime = variant.mime_type.as_deref();
-        let key = (
-            VideoCodecFamily::from_mime(mime.unwrap_or("")),
-            variant.quality_label.contains("HDR"),
-            extract_base_mime_type(mime).unwrap_or("video/mp4"),
-        );
-        video_groups.entry(key).or_default().push(variant);
+    // Lite's generated ladder, as one manifest: exactly one video
+    // AdaptationSet holding one representation per rung (selection already
+    // kept the lightest variant per rung, AV1 > VP9 > AVC), so exactly one
+    // adaptive video selection downloads at a time. Representations carry
+    // their own mimeType because rungs can mix containers (AV1/AVC in MP4,
+    // VP9 in WebM) inside the single set. One audio AdaptationSet per
+    // language, holding that track's top two AAC representations.
+    let mut audio_groups: Vec<(String, Vec<&crate::models::video::AudioTrack>)> = Vec::new();
+    for track in &audio_tracks {
+        let key = track
+            .language_code
+            .clone()
+            .unwrap_or_else(|| track.label.clone());
+        match audio_groups
+            .iter_mut()
+            .find(|(existing, _)| *existing == key)
+        {
+            Some((_, group)) => group.push(track),
+            None => audio_groups.push((key, vec![track])),
+        }
     }
 
     let mut manifest = String::new();
@@ -212,15 +217,15 @@ pub fn build_synthetic_dash_manifest(stream_info: &StreamInfo) -> Option<String>
         format_duration_xml(duration_ms)
     ));
     manifest.push_str("  <Period id=\"youglidetube-period-0\" start=\"PT0S\">\n");
-    for audio_track in audio_tracks.iter() {
+    for (_, group) in &audio_groups {
+        let first = group[0];
         let audio_mime_type =
-            extract_base_mime_type(audio_track.mime_type.as_deref()).unwrap_or("audio/mp4");
-        let audio_codecs = extract_codecs(audio_track.mime_type.as_deref())
-            .unwrap_or_else(|| "mp4a.40.2".to_string());
-        let audio_id = escape_xml_attr(&audio_track.id);
-        let lang = escape_xml_attr(audio_track.language_code.as_deref().unwrap_or("und"));
-        let label = escape_xml_attr(&audio_track.label);
-        let role = if audio_track.is_default {
+            extract_base_mime_type(first.mime_type.as_deref()).unwrap_or("audio/mp4");
+        let audio_codecs =
+            extract_codecs(first.mime_type.as_deref()).unwrap_or_else(|| "mp4a.40.2".to_string());
+        let lang = escape_xml_attr(first.language_code.as_deref().unwrap_or("und"));
+        let label = escape_xml_attr(&first.label);
+        let role = if group.iter().any(|track| track.is_default) {
             "main"
         } else {
             "alternate"
@@ -228,7 +233,7 @@ pub fn build_synthetic_dash_manifest(stream_info: &StreamInfo) -> Option<String>
 
         manifest.push_str(&format!(
             "    <AdaptationSet id=\"audio-{}\" contentType=\"audio\" lang=\"{}\" mimeType=\"{}\" codecs=\"{}\" startWithSAP=\"1\" subsegmentAlignment=\"true\">\n",
-            audio_id,
+            escape_xml_attr(&first.id),
             lang,
             audio_mime_type,
             audio_codecs
@@ -238,65 +243,75 @@ pub fn build_synthetic_dash_manifest(stream_info: &StreamInfo) -> Option<String>
             role
         ));
         manifest.push_str(&format!("      <Label>{}</Label>\n", label));
-        manifest.push_str(&format!(
-            "      <Representation id=\"{}\" bandwidth=\"{}\" audioSamplingRate=\"48000\">\n",
-            audio_id,
-            audio_track.bitrate.unwrap_or(128_000)
-        ));
-        manifest.push_str(&format!(
-            "        <BaseURL>{}</BaseURL>\n",
-            escape_xml_attr(&audio_track.local_url)
-        ));
-        manifest.push_str(&format!(
-            "        <SegmentBase indexRange=\"{}-{}\">\n",
-            audio_track.index_range_start?, audio_track.index_range_end?
-        ));
-        manifest.push_str(&format!(
-            "          <Initialization range=\"{}-{}\" />\n",
-            audio_track.init_range_start?, audio_track.init_range_end?
-        ));
-        manifest.push_str("        </SegmentBase>\n");
-        manifest.push_str("      </Representation>\n");
-        manifest.push_str("    </AdaptationSet>\n");
-    }
-    for ((family, is_hdr, mime_type), variants) in &video_groups {
-        let container = mime_type.rsplit('/').next().unwrap_or("mp4");
-        let hdr = if *is_hdr { "-hdr" } else { "" };
-        manifest.push_str(&format!(
-            "    <AdaptationSet id=\"video-{}{hdr}-{container}\" contentType=\"video\" mimeType=\"{mime_type}\" startWithSAP=\"1\" subsegmentAlignment=\"true\">\n",
-            family.slug(),
-        ));
-
-        for variant in variants {
-            let codecs = extract_codecs(variant.mime_type.as_deref())
-                .unwrap_or_else(|| "avc1.640028".to_string());
+        for audio_track in group {
+            let rep_mime_type =
+                extract_base_mime_type(audio_track.mime_type.as_deref()).unwrap_or("audio/mp4");
+            let rep_codecs = extract_codecs(audio_track.mime_type.as_deref())
+                .unwrap_or_else(|| "mp4a.40.2".to_string());
             manifest.push_str(&format!(
-                "      <Representation id=\"{}\" bandwidth=\"{}\" width=\"{}\" height=\"{}\" frameRate=\"{}\" codecs=\"{}\">\n",
-                escape_xml_attr(&variant.id),
-                variant.bitrate.unwrap_or(1_000_000),
-                variant.width.unwrap_or(0),
-                variant.height.unwrap_or(0),
-                variant.fps.unwrap_or(30),
-                escape_xml_attr(&codecs)
+                "      <Representation id=\"{}\" bandwidth=\"{}\" mimeType=\"{}\" codecs=\"{}\" audioSamplingRate=\"48000\">\n",
+                escape_xml_attr(&audio_track.id),
+                audio_track.bitrate.unwrap_or(128_000),
+                rep_mime_type,
+                rep_codecs
             ));
             manifest.push_str(&format!(
                 "        <BaseURL>{}</BaseURL>\n",
-                escape_xml_attr(&variant.local_url)
+                escape_xml_attr(&audio_track.local_url)
             ));
             manifest.push_str(&format!(
                 "        <SegmentBase indexRange=\"{}-{}\">\n",
-                variant.index_range_start?, variant.index_range_end?
+                audio_track.index_range_start?, audio_track.index_range_end?
             ));
             manifest.push_str(&format!(
                 "          <Initialization range=\"{}-{}\" />\n",
-                variant.init_range_start?, variant.init_range_end?
+                audio_track.init_range_start?, audio_track.init_range_end?
             ));
             manifest.push_str("        </SegmentBase>\n");
             manifest.push_str("      </Representation>\n");
         }
-
         manifest.push_str("    </AdaptationSet>\n");
     }
+    // The set-level mimeType names the first rung's container; every
+    // representation overrides it with its own.
+    let set_mime_type = video_variants
+        .first()
+        .and_then(|variant| extract_base_mime_type(variant.mime_type.as_deref()))
+        .unwrap_or("video/mp4");
+    manifest.push_str(&format!(
+        "    <AdaptationSet id=\"video\" contentType=\"video\" mimeType=\"{set_mime_type}\" startWithSAP=\"1\" subsegmentAlignment=\"true\">\n"
+    ));
+    for variant in &video_variants {
+        let codecs = extract_codecs(variant.mime_type.as_deref())
+            .unwrap_or_else(|| "avc1.640028".to_string());
+        let rep_mime_type =
+            extract_base_mime_type(variant.mime_type.as_deref()).unwrap_or("video/mp4");
+        manifest.push_str(&format!(
+            "      <Representation id=\"{}\" bandwidth=\"{}\" width=\"{}\" height=\"{}\" frameRate=\"{}\" mimeType=\"{}\" codecs=\"{}\">\n",
+            escape_xml_attr(&variant.id),
+            variant.bitrate.unwrap_or(1_000_000),
+            variant.width.unwrap_or(0),
+            variant.height.unwrap_or(0),
+            variant.fps.unwrap_or(30),
+            rep_mime_type,
+            escape_xml_attr(&codecs)
+        ));
+        manifest.push_str(&format!(
+            "        <BaseURL>{}</BaseURL>\n",
+            escape_xml_attr(&variant.local_url)
+        ));
+        manifest.push_str(&format!(
+            "        <SegmentBase indexRange=\"{}-{}\">\n",
+            variant.index_range_start?, variant.index_range_end?
+        ));
+        manifest.push_str(&format!(
+            "          <Initialization range=\"{}-{}\" />\n",
+            variant.init_range_start?, variant.init_range_end?
+        ));
+        manifest.push_str("        </SegmentBase>\n");
+        manifest.push_str("      </Representation>\n");
+    }
+    manifest.push_str("    </AdaptationSet>\n");
     manifest.push_str("  </Period>\n");
     manifest.push_str("</MPD>\n");
     Some(manifest)
@@ -559,6 +574,7 @@ pub async fn get_stream_info(
     video_id: String,
     refresh: Option<bool>,
     method: Option<String>,
+    codec_support: Option<crate::streaming::sabr::CodecSupport>,
     youtube_service: State<'_, YoutubeService>,
     streaming_manager: State<'_, StreamingManager>,
     pool: State<'_, sqlx::SqlitePool>,
@@ -725,7 +741,7 @@ pub async fn get_stream_info(
         }
         let session_id = streaming_manager
             .sabr()
-            .prepare(descriptor, crate::streaming::sabr::CodecSupport::default());
+            .prepare(descriptor, codec_support.unwrap_or_default());
         if let Some(sabr) = stream_info.sabr.as_mut() {
             sabr.manifest_url = Some(format!(
                 "http://127.0.0.1:{}/sabr/{}/manifest.mpd",

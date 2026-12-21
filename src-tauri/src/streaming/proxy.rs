@@ -69,12 +69,10 @@ const IMAGE_UPSTREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_se
 /// dead and swapped, instead of holding a segment for the old ten seconds and
 /// then handing the player a 502 to retry against the same host.
 const UPSTREAM_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-/// Large media ranges are fetched upstream in slices of this size. A single
-/// 2160p/4320p segment range is paced by the edge well below the link speed,
-/// and the player cannot append any of it until the whole segment lands, so
-/// a quality pick sat waiting on one throttled range. Fresh slices each get
-/// the edge's opening burst; the player still receives one exact segment.
-const MEDIA_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
+/// A segment is fetched upstream in exactly one request for exactly the
+/// range the player asked for — Lite's segment method. No slicing, no
+/// pacing: the range rides in the googlevideo URL, the connection stays in
+/// the keep-alive pool, and the next segment reuses it.
 // How long a video or audio body may go without a byte before the relay treats
 // the connection as dead and resumes from the next byte. Scoped to media: a live
 // HLS playlist can legitimately take longer than this on a congested link, and
@@ -1150,6 +1148,10 @@ async fn relay_remote(
         MAX_UPSTREAM_RECOVERIES
     };
     let mut headers_written = false;
+    // Lite's transient-refusal rule: a 429/5xx segment is retried once on
+    // the same URL in the header-range form before any healing swap.
+    let mut transient_retried = false;
+    let mut header_range_form = false;
     let mut bytes_relayed: u64 = 0;
     let mut attempt: u32 = 0;
     let mut content_length_value: usize = 0;
@@ -1174,20 +1176,16 @@ async fn relay_remote(
         let is_image = session.content_type.starts_with("image/");
         let stall_guarded = session.content_type.starts_with("video/")
             || session.content_type.starts_with("audio/");
-        // One upstream slice of the segment (see MEDIA_RANGE_CHUNK_BYTES).
-        let chunk_end = range_end.map(|end| {
-            if stall_guarded && end.saturating_sub(effective_start) + 1 > MEDIA_RANGE_CHUNK_BYTES {
-                effective_start + MEDIA_RANGE_CHUNK_BYTES - 1
-            } else {
-                end
-            }
-        });
+        // Exactly the range the player asked for, in one upstream request.
+        let chunk_end = range_end;
         // A bounded segment range rides in the googlevideo URL itself, with
         // no Range header; open-ended and non-googlevideo ranges keep the
         // header. The refused-stream swapper above still owns target_url,
         // so a swapped link gets the same range treatment on the next pass.
         let upstream_range_url = match (needs_range, chunk_end) {
-            (true, Some(end)) => range_in_url(&target_url, effective_start, end),
+            (true, Some(end)) if !header_range_form => {
+                range_in_url(&target_url, effective_start, end)
+            }
             _ => None,
         };
         let range_header = if upstream_range_url.is_some() {
@@ -1287,24 +1285,40 @@ async fn relay_remote(
         };
 
         let status = response.status();
-        if stall_guarded && matches!(status.as_u16(), 401 | 403) {
+        // A refused or expired link (403/410) never heals by retrying the
+        // same URL: swap to fresh links at once, at the same byte, the way
+        // Lite throws the segment error straight onto its client ladder.
+        if stall_guarded && matches!(status.as_u16(), 401 | 403 | 410) {
             if let Some(link) = on_refused(manager, session, &target_url, swapped_at).await {
                 (target_url, upstream_user_agent, swapped_at) =
                     (link.url, link.user_agent, Some(link.issued_at));
                 continue;
             }
         }
-        // A rate-limited or failing edge is the same class as a dead one:
-        // the identical file from another host, at the same byte.
-        if stall_guarded
-            && matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504)
-            && attempt < max_recoveries
-            && let Some(link) = on_unreachable(manager, session, &target_url).await
-        {
-            attempt += 1;
-            (target_url, upstream_user_agent, swapped_at) =
-                (link.url, link.user_agent, Some(link.issued_at));
-            continue;
+        // A rate-limited or failing edge gets Lite's one same-URL retry
+        // first — header-range form, after 300 ms — and only a range
+        // refused again goes to the healing swap: the identical file from
+        // another host, at the same byte.
+        if stall_guarded && matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504) {
+            if !transient_retried && !headers_written {
+                transient_retried = true;
+                header_range_form = true;
+                warn!(
+                    status = status.as_u16(),
+                    effective_start, "Segment refused transiently; retrying the same range once"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                continue;
+            }
+            if attempt < max_recoveries
+                && let Some(link) = on_unreachable(manager, session, &target_url).await
+            {
+                attempt += 1;
+                header_range_form = false;
+                (target_url, upstream_user_agent, swapped_at) =
+                    (link.url, link.user_agent, Some(link.issued_at));
+                continue;
+            }
         }
         // googlevideo may answer a range parameter with a plain 200 whose
         // body is exactly the slice asked for. Downstream asked for a
@@ -1390,19 +1404,6 @@ async fn relay_remote(
                 .and_then(|h| h.to_str().ok())
                 .map(ToOwned::to_owned)
                 .or_else(|| synthesized_range.clone());
-            // Fetched in upstream slices, promised downstream as the one
-            // exact segment the player asked for.
-            let planned_chunks = stall_guarded
-                && downstream_length.is_some_and(|length| length > MEDIA_RANGE_CHUNK_BYTES);
-            if planned_chunks && status.is_success() && client_range.is_some() {
-                status_code_value = 206;
-                reason_value = "Partial Content".to_string();
-                content_length_header = downstream_length.map(|length| length.to_string());
-                let total = url_content_length(&target_url)
-                    .map_or_else(|| "*".to_string(), |total| total.to_string());
-                content_range_value =
-                    range_end.map(|end| format!("bytes {range_start}-{end}/{total}"));
-            }
             content_length_value = content_length_header
                 .as_deref()
                 .and_then(|value| value.parse::<usize>().ok())
@@ -1455,7 +1456,9 @@ async fn relay_remote(
             }
             response_headers.push_str(&format!("Accept-Ranges: {accept_ranges_value}\r\n"));
             response_headers.push_str(CORS_HEADERS);
-            if is_manifest {
+            if is_manifest || stall_guarded {
+                // No media cache: segments live in the player's buffer only,
+                // never on disk (Lite keeps no segment cache for Watch).
                 response_headers.push_str("Cache-Control: no-cache, no-store, must-revalidate\r\n");
             } else {
                 response_headers.push_str("Cache-Control: private, max-age=1800\r\n");
@@ -1483,7 +1486,6 @@ async fn relay_remote(
         }
 
         // Stream the body; on a clean finish we break, recover on a reset.
-        let bytes_before_slice = bytes_relayed;
         let mut stream = response.bytes_stream();
         let mut clean_finish = true;
         loop {
@@ -1555,16 +1557,6 @@ async fn relay_remote(
             && (content_length_value == 0 || bytes_relayed >= content_length_value as u64)
         {
             break;
-        }
-
-        // A finished upstream slice is not a recovery: fetch the next
-        // slice of the same segment straight away.
-        if clean_finish
-            && bytes_relayed > bytes_before_slice
-            && chunk_end.is_some_and(|end| range_end.is_some_and(|full| end < full))
-            && downstream_length.is_some_and(|length| bytes_relayed < length)
-        {
-            continue;
         }
 
         attempt += 1;
@@ -2282,8 +2274,8 @@ mod range_recovery_tests {
     }
 
     #[tokio::test]
-    async fn a_large_segment_is_fetched_in_slices_and_relayed_exactly() {
-        let total = (super::MEDIA_RANGE_CHUNK_BYTES * 2 + 123) as usize;
+    async fn a_large_segment_is_fetched_in_one_request_and_relayed_exactly() {
+        let total = (4 * 1024 * 1024 + 123) as usize;
         let body: Vec<u8> = (0..total).map(|index| (index % 251) as u8).collect();
         let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
@@ -2349,15 +2341,8 @@ mod range_recovery_tests {
         let received =
             relay_range(&manager, &session, &url, &format!("bytes=0-{}", total - 1)).await;
         assert_eq!(received, body);
-        let chunk = super::MEDIA_RANGE_CHUNK_BYTES;
-        assert_eq!(
-            *seen.lock().unwrap(),
-            [
-                format!("bytes=0-{}", chunk - 1),
-                format!("bytes={chunk}-{}", chunk * 2 - 1),
-                format!("bytes={}-{}", chunk * 2, total - 1),
-            ]
-        );
+        // One upstream request for exactly the range asked for: no slicing.
+        assert_eq!(*seen.lock().unwrap(), [format!("bytes=0-{}", total - 1)]);
     }
 
     #[tokio::test]
