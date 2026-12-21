@@ -1352,6 +1352,13 @@ pub fn select_playable_audio_tracks(tracks: &[AudioTrack]) -> Vec<AudioTrack> {
         }
     }
 
+    // The language the response marks default, remembered before the AAC
+    // filter can drop the flagged rung itself.
+    let default_language = by_language
+        .iter()
+        .find(|(_, group)| group.iter().any(|track| track.is_default))
+        .map(|(key, _)| key.clone());
+
     let mut selected: Vec<AudioTrack> = Vec::new();
     for (_, group) in by_language {
         let aac: Vec<AudioTrack> = group
@@ -1384,6 +1391,19 @@ pub fn select_playable_audio_tracks(tracks: &[AudioTrack]) -> Vec<AudioTrack> {
         if track.is_default {
             track.is_default = !seen_default;
             seen_default = true;
+        }
+    }
+    if !seen_default {
+        // The flagged rung was filtered out (an Opus default under the AAC
+        // rule); the default language's top surviving rung takes the flag so
+        // the manifest still has a Role=main set.
+        let target = default_language.as_ref().and_then(|language| {
+            selected
+                .iter()
+                .position(|track| &language_key(track) == language)
+        });
+        if let Some(track) = selected.get_mut(target.unwrap_or(0)) {
+            track.is_default = true;
         }
     }
 
