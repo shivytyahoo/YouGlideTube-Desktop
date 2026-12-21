@@ -28,8 +28,8 @@ pkgbase = youglidetube-desktop-bin
 	options = !strip
 	options = !debug
 	source_x86_64 = youglidetube-desktop-bin-1.0.7-x86_64.deb::https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/download/v1.0.7/YouGlideTube_1.0.7_linux_amd64.deb
-	sha256sums_x86_64 = a94660390fd31fe12dcc541c7aab690376e34f7fa651cedab58c09978ec5963f
+	sha256sums_x86_64 = 633e50bdbdb179928fc540891b35f4b8fffc9bd8b6e8686fef311fbe65a932e2
 	source_aarch64 = youglidetube-desktop-bin-1.0.7-aarch64.deb::https://github.com/shivytyahoo/YouGlideTube-Desktop/releases/download/v1.0.7/YouGlideTube_1.0.7_linux_arm64.deb
-	sha256sums_aarch64 = d8595374a327fd38b8c4e166feb2871919361d70ca7c9a7a914cf0a4c003b8ff
+	sha256sums_aarch64 = 0a67a6c83b2a65013247b34cfb666ed50d96b52ae9a883ff1473c2bfa8bdbc80
 
 pkgname = youglidetube-desktop-bin
