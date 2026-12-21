@@ -189,7 +189,7 @@ fn one_video_set_holds_every_rung() {
     let manifest = multi_codec_manifest();
     assert_eq!(manifest.matches("contentType=\"video\"").count(), 1);
     assert!(manifest.contains("id=\"video\" contentType=\"video\""));
-    assert!(manifest.contains("mimeType=\"video/webm\" codecs=\"vp9\""));
+    assert!(manifest.contains("mimeType=\"video/webm\" codecs=\"vp09.00.10.08\""));
     assert!(manifest.contains("mimeType=\"video/mp4\" codecs=\"av01.0.12M.08\""));
 }
 
