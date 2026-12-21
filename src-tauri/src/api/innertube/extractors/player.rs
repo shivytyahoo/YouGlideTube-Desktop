@@ -3461,14 +3461,16 @@ mod walk_order_tests {
         assert_eq!(order.len(), PLAYER_CLIENT_LADDER.len());
         assert_eq!(order[0].name, "VISIONOS");
         assert_eq!(order[1].name, "IOS_PRODUCER");
-        assert_eq!(order[2].name, "MWEB");
+        // Lite's third rung, before any attested or token-minting client.
+        assert_eq!(order[2].name, "ANDROID_VR");
+        assert_eq!(order[2].version, "1.65.10");
     }
 
     #[test]
     fn a_walled_visitor_goes_to_tv_tizen_before_the_web_clients() {
         let order = walk_order(PLAYER_CLIENT_LADDER, |name| name == "VISIONOS");
         let order = names(&order);
-        assert_eq!(&order[..3], ["TVHTML5", "IOS_PRODUCER", "MWEB"]);
+        assert_eq!(&order[..3], ["TVHTML5", "IOS_PRODUCER", "ANDROID_VR"]);
         assert_eq!(order.last(), Some(&"VISIONOS"));
     }
 
